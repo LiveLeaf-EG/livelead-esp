@@ -5,7 +5,9 @@ idf_component_register(SRCS "main.c"
                         fatfs 
                         esp_http_server 
                         esp_wifi 
-                        nvs_flash 
+                        nvs_flash
+                        esp_event
+                        dns_server
                         driver)
 
 fatfs_create_spiflash_image(storage "storage" FLASH_IN_PROJECT PRESERVE_TIME)
