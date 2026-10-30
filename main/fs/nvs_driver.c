@@ -1,11 +1,13 @@
 #include "nvs_driver.h"
 #include "esp_check.h"
+#include "esp_err.h"
 #include "lwip/def.h"
 #include "nvs.h"
 #include <stddef.h>
 #include <stdio.h>
 
 static const char* TAG = "NVS Storage";
+static const char* namespace = "nvs";
 
 esp_err_t nvs_init(){
     // Initialize NVS
@@ -25,13 +27,17 @@ esp_err_t nvs_init(){
     return err;
 }
 
-nvs_statues_t open_nvs_handle(){
+nvs_handle_t open_nvs_handle(){
     // Open NVS handle
-    nvs_statues_t nvs_handle;
 
-    nvs_handle.err = nvs_open("nvs_data", NVS_READWRITE, &nvs_handle.handle);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(namespace, NVS_READWRITE, &handle);
+    if(err != ESP_OK){
+        ESP_LOGE(TAG, "Failed to open NVS");
+        return 0;
+    }
     
-    return nvs_handle;
+    return handle;
 }
 
 esp_err_t commit_nvs(nvs_handle_t handle){

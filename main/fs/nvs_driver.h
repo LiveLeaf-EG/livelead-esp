@@ -12,7 +12,7 @@ typedef struct {
 } nvs_statues_t;
 
 esp_err_t nvs_init(void);
-nvs_statues_t open_nvs_handle(void);
+nvs_handle_t open_nvs_handle(void);
 esp_err_t commit_nvs(nvs_handle_t handle);
 esp_err_t close_nvs(nvs_handle_t handle);
 esp_err_t store_nvs_int(nvs_handle_t handle, char* key, int32_t value);
