@@ -5,7 +5,7 @@
 #define ESP_WIFI_PASS "liveleaf"
 #define ESP_WIFI_CHANNEL 1
 #define MAX_STA_CONN 2
-#define CAPTIVE_PORTAL_URL "http://192.168.1.1"
+// #define CAPTIVE_PORTAL_URL "http://192.168.1.1/"
 
 static const char* TAG = "wifi_ap";
 
@@ -54,22 +54,22 @@ esp_err_t wifi_ap_setup(){
     return ESP_OK;
 }
 
-esp_err_t dhcp_set_captiveportal_url(void) {
-    // get a handle to configure DHCP with
-    esp_netif_t* netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+// esp_err_t dhcp_set_captiveportal_url(void) {
+//     // get a handle to configure DHCP with
+//     esp_netif_t* netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
 
-    // set the DHCP option 114
-    ESP_ERROR_CHECK_WITHOUT_ABORT(
-        esp_netif_dhcps_stop(netif)
-    );
+//     // set the DHCP option 114
+//     ESP_ERROR_CHECK_WITHOUT_ABORT(
+//         esp_netif_dhcps_stop(netif)
+//     );
 
-    ESP_ERROR_CHECK(
-        esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, CAPTIVE_PORTAL_URL, strlen(CAPTIVE_PORTAL_URL))
-    );
+//     ESP_ERROR_CHECK(
+//         esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, CAPTIVE_PORTAL_URL, strlen(CAPTIVE_PORTAL_URL))
+//     );
 
-    ESP_ERROR_CHECK_WITHOUT_ABORT(
-        esp_netif_dhcps_start(netif)
-    );
+//     ESP_ERROR_CHECK_WITHOUT_ABORT(
+//         esp_netif_dhcps_start(netif)
+//     );
 
-    return ESP_OK;
-}
+//     return ESP_OK;
+// }

@@ -4,6 +4,6 @@
 #include "driver.h"
 
 esp_err_t wifi_ap_setup(void);
-esp_err_t dhcp_set_captiveportal_url(void);
+// esp_err_t dhcp_set_captiveportal_url(void);
 
 #endif
