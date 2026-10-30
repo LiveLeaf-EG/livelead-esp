@@ -16,3 +16,7 @@ dependencies:
   #   public: true
   espressif/cjson: ^1.7.19~2
   vgerwen/lcd1602: ^1.1.0
+  espp/dns_server: '*'
+  # achimpieters/esp32-dht: ^1.0.2
+  esp-idf-lib/dht: '*'
+  jef-sure/hd44780: ^0.1.2
