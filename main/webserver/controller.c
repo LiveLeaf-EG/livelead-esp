@@ -11,12 +11,26 @@
 #include "../sensors/ldr.h"
 #include "../sensors/soil_sensor.h"
 #include "../sensors/water_level.h"
+#include "esp_wifi.h"
 
 static const char* TAG = "Web_Controller";
 
 esp_err_t starting_page_handle(httpd_req_t *req)
 {
-    FILE *file = fopen("/static/setup.html", "r");
+    FILE *file = NULL;
+
+    wifi_mode_t mode;
+    if (esp_wifi_get_mode(&mode) == ESP_OK) {
+        switch (mode) {
+            case WIFI_MODE_STA:
+                file = fopen("/static/dashboard.html", "r");
+                break;
+            default:
+                file = fopen("/static/setup.html", "r");
+                break;
+        }
+    }
+
     if (file == NULL) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to open HTML file");
         return ESP_FAIL;
@@ -109,10 +123,10 @@ esp_err_t read_endpoint_handle(httpd_req_t *req)
     }
 
     cJSON_AddNumberToObject(root, "temp",  (double)temperature);
-    cJSON_AddNumberToObject(root, "humd",  (double)humidity);
-    cJSON_AddNumberToObject(root, "ldr",   (double)ldr_raw);
+    cJSON_AddNumberToObject(root, "humi",  (double)humidity);
+    cJSON_AddNumberToObject(root, "lamp",   (double)ldr_raw);
     cJSON_AddNumberToObject(root, "soil",  (double)soil_raw);
-    cJSON_AddNumberToObject(root, "water", (double)water_raw);
+    cJSON_AddNumberToObject(root, "tank", (double)water_raw);
 
     char *json_str = cJSON_PrintUnformatted(root);
     if (json_str == NULL) {
