@@ -12,6 +12,10 @@
 #include "devices/lcd.h"
 #include "devices/buzzer.h"
 
+#include "./app/main_app.h"
+#include "./wifi/sta.h"
+#include "./webserver/app.h"
+
 void app_main(void)
 {
     // mount FATFS
@@ -35,14 +39,16 @@ void app_main(void)
         is_wifi_setup = 0;
     }
     
+    
+    start_app();
+
     if(!is_wifi_setup){
-        init_buzzer();
-        play_startup();
-        lcd_drv_init();
         start_setup_server();
     }else{
-        start_app(&handle);
+        wifi_sta_connect(&handle);
     }
+    
+    webserver_register();
 
     close_nvs(handle);
 }
