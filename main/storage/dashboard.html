@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DashBoard</title>
+    <style>
+        * {
+            font-family: Arial, Helvetica, sans-serif;
+            padding: 0;
+            margin: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            padding: 0;
+            background-color: #eee;
+        }
+
+        h1 {
+            font-size: x-large;
+            font-weight: 100;
+            background-color: black;
+            color: white;
+            padding: 5px;
+        }
+
+        main {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        main div {
+            background-color: black;
+            color: white;
+            padding: 25px;
+            margin: 25px;
+            border-radius: 15px;
+            width: 200px;
+        }
+        .title {
+            font-size: larger;
+        }
+        .data {
+            font-size: xx-large;
+            font-weight: 800;
+        }
+    </style>
+</head>
+<body>
+    <h1>LiveLeaf Dashboard</h1>
+    <main>
+        <div>
+            <p class="title">Soil Moisture</p>
+            <p class="data" id="soil">0 %</p>
+            <small id="soil_raw">4095</small>
+        </div>
+
+        <div>
+            <p class="title">Temperature</p>
+            <p class="data" id="temp">0 °C</p>
+            <small id="temp_raw">4095</small>
+        </div>
+
+        <div>
+            <p class="title">Humidity</p>
+            <p class="data" id="humi">0 %</p>
+            <small id="humi_raw">4095</small>
+        </div>
+
+        <div>
+            <p class="title">Tank</p>
+            <p class="data" id="tank">0 %</p>
+            <small id="tank_raw">4095</small>
+        </div>
+
+        <div>
+            <p class="title">Light</p>
+            <p class="data" id="lamp">0 %</p>
+            <small id="lamp_raw">4095</small>
+        </div>
+    </main>
+    <script>
+        async function getData() {
+            const response = await fetch("/data");
+
+            // if your server responds with text
+            const serverResponse = await response.json();
+            console.log(serverResponse)
+
+            const soil = document.getElementById("soil");
+            const temp = document.getElementById("temp");
+            const humi = document.getElementById("humi");
+            const tank = document.getElementById("tank");
+            const lamp = document.getElementById("lamp");
+
+            const soil_raw = document.getElementById("soil_raw");
+            const temp_raw = document.getElementById("temp_raw");
+            const humi_raw = document.getElementById("humi_raw");
+            const tank_raw = document.getElementById("tank_raw");
+            const lamp_raw = document.getElementById("lamp_raw");
+            
+            soil.innerText = `${Math.round((100 - (Number(serverResponse.soil) / 4095) * 100))} %`
+            soil_raw.innerText = serverResponse.soil
+
+            temp.innerText = `${serverResponse.temp} °C`
+            temp_raw.innerText = serverResponse.temp
+
+            humi.innerText = `${serverResponse.humi} %`
+            humi_raw.innerText = serverResponse.humi
+
+            tank.innerText = `${Math.round((100 - (Number(serverResponse.tank) / 4095) * 100))} %`
+            tank_raw.innerText = serverResponse.tank
+
+            lamp.innerText = `${Math.round((100 - (Number(serverResponse.lamp) / 4095) * 100))} %`
+            lamp_raw.innerText = serverResponse.lamp
+        }
+
+        getData()
+
+        setInterval(() => {
+            getData()
+        }, 3000);
+    </script>
+</body>
+</html>
