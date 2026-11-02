@@ -3,7 +3,6 @@
 #include "devices/lcd.h"
 #include "esp_err.h"
 #include "../wifi/ap.h"
-#include "../wifi/sta.h"
 #include "../wifi/driver.h"
 #include "../webserver/app.h"
 #include "../sensors/ldr.h"
@@ -21,109 +20,96 @@
 
 static const char* TAG = "MAIN APP";
 
-esp_err_t start_setup_server(){
+esp_err_t start_setup_server(){    
     ESP_ERROR_CHECK(
         wifi_setup()
     );
+
     ESP_ERROR_CHECK(
         wifi_ap_setup()
-    );
-    ESP_ERROR_CHECK(
-        // dhcp_set_captiveportal_url()
-        webserver_register()
     );
     return ESP_OK;
 }
 
+Metrics_t get_formatted_metrics(){
+    Metrics_t metrics;
+
+    if(dht11_read(&metrics.temp, &metrics.humidity) != ESP_OK) {
+        metrics.temp = metrics.humidity = -1;
+    }
+
+    if(ldr_read(&metrics.ldr) != ESP_OK){
+        metrics.ldr = -1;
+    }
+
+    if(soilsensor_read(&metrics.soil) != ESP_OK){
+        metrics.soil = -1;
+    }
+
+    if(waterlevel_read(&metrics.tank) != ESP_OK){
+        metrics.tank = -1;
+    }
+
+    return metrics;
+}
+
 void statues_updater(void *pvParameters){
     hd44780_t *lcd = (hd44780_t *)pvParameters;
-    float temperature = 0.0f, humidity = 0.0f;
-    int ldr_raw = 0;
-    int soil_raw = 0;
-    int raw_data = 0;
 
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    lcd_print_log(lcd, "Ready!");
+    vTaskDelay(pdMS_TO_TICKS(5000));
 
     while (1) {
-        // DHT11
-        if(dht11_read(&temperature, &humidity) != ESP_OK){
-            ESP_LOGE(TAG, "failed to Soil Sensor read data");
-        }else{
-            ESP_LOGI(TAG, "Temperature: %.1f°C, Humidity: %.1f%%\n", temperature, humidity);
-        }
-
-        // LDR
-        if(ldr_read(&ldr_raw) != ESP_OK){
-            ESP_LOGE(TAG, "failed to read data");
-        }else{
-            ESP_LOGI(TAG, "LDR Sensor data: %d", ldr_raw);
-        }
-
-        // Soil Sensor
-        if(soilsensor_read(&soil_raw) != ESP_OK){
-            ESP_LOGE(TAG, "failed to Soil Sensor read data");
-        }else{
-            ESP_LOGI(TAG, "Soil Sensor data: %d", soil_raw);
-        }
-
-        // water level
-        if(waterlevel_read(&raw_data) != ESP_OK){
-            ESP_LOGE(TAG, "failed to read data");
-        }else{
-            ESP_LOGI(TAG, "Water Level Sensor data: %d", raw_data);
-        }
-
-        if (raw_data <= 1500) {
-            led_yellow_toggle();
-        } else {
-            led_yellow_toggle();
-        }
-
-        char line1[17];
-        char line2[17];
+        lcd_print_wifi(lcd);
         
-        snprintf(line1, 17, "T:%d H:%d S:%.1f", (int) temperature, (int)humidity, (100 - ((float)soil_raw/4096.0f) * 100));
-        snprintf(line2, 17, "W:%.1f L:%.1f", ((float)raw_data / 4096) * 100, ((float)ldr_raw / 4096) * 100);
+        Metrics_t metrics = get_formatted_metrics();
 
-        lcd_clear_screen(lcd);
-        lcd_write_str(lcd, line1);
-        lcd_set_cursor(lcd, 0, 1);
-        lcd_write_str(lcd, line2);
+        lcd_print_value(lcd, "TEMP", metrics.temp, "C", (metrics.temp < 40));
+        vTaskDelay(pdMS_TO_TICKS(3000));
 
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        lcd_print_value(lcd, "HUMI", metrics.humidity, "%%", (metrics.humidity < 50));
+        vTaskDelay(pdMS_TO_TICKS(3000));
+
+        lcd_print_value(lcd, "LAMP", ((float)metrics.ldr / 4095.0f) * 100.0f, "%%", (metrics.ldr < 2048));
+        vTaskDelay(pdMS_TO_TICKS(3000));
+
+        lcd_print_value(lcd, "SOIL", 100 - (((float)metrics.soil / 4095.0f) * 100.0f), "%%", (metrics.soil < 2048));
+        vTaskDelay(pdMS_TO_TICKS(3000));
+
+        lcd_print_value(lcd, "TANK", ((float)metrics.tank / 4095.0f) * 100.0f, "%%", (metrics.tank < 2048));
+        vTaskDelay(pdMS_TO_TICKS(3000));
     }
 }
 
-esp_err_t start_app(nvs_handle_t *handle){
+esp_err_t start_app(){
     // relay_init();
     // start_watering();
 
     hd44780_t *lcd = lcd_drv_init();
-
     init_buzzer();
     play_startup();
     
+    lcd_print_log(lcd, "Starting");
+
     if(lcd == NULL){
         ESP_LOGE(TAG, "LCD Welcome failed");
     }
 
-    wifi_sta_connect(handle);
-    webserver_register();
+    lcd_print_log(lcd, "webserver start");
 
     led_config();
+    lcd_print_log(lcd, "LED Config");
+
     adc_manager_init();
+    lcd_print_log(lcd, "sensors init");
 
+    
     xTaskCreate( statues_updater,
-                 "Soil Sensor Thread Read",
-                 4096,
-                 (void *)lcd,
-                 3,
-                 NULL );
-
-    // ldr_start_thread();a
-    // waterlevel_start_thread();
-    // soilsensor_start_thread();
-    // dht11_start_thread();
+        "Sensor Thread Read",
+        2048,
+        (void *)lcd,
+        3,
+        NULL );
 
     return ESP_OK;
 }
