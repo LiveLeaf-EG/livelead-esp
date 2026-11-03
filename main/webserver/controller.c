@@ -107,6 +107,68 @@ esp_err_t setup_wifi_handle(httpd_req_t *req){
     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
+
+esp_err_t setup_cloud_credentials(httpd_req_t *req){
+    char* buf =  malloc(req->content_len + 1); // + 1 for null terminator
+    if(!buf){
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to allocate memory to receive the request");
+        return ESP_FAIL;
+    }
+    
+    if(recv_req_data(req, buf) != ESP_OK){
+        free(buf);
+        buf = NULL;
+        ESP_LOGE(TAG, "Recieving request failed!");
+        return ESP_FAIL;
+    }
+
+    // Parse JSON
+    cJSON *root = cJSON_Parse(buf);
+    if (!root) {
+        httpd_resp_send_500(req);
+        free(buf);
+        buf = NULL;
+        return ESP_FAIL;
+    }
+
+    cJSON *ssid_input = cJSON_GetObjectItem(root, "token");
+    cJSON *pwd_input = cJSON_GetObjectItem(root, "url");
+    
+    nvs_handle_t nvs_handle = open_nvs_handle();
+    if(nvs_handle == 0){
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to open nvs");
+        goto cleanup;
+        return ESP_FAIL;
+    }
+
+    if (cJSON_IsString(ssid_input) && cJSON_IsString(pwd_input)) {
+        store_nvs_str(nvs_handle, "token", ssid_input->valuestring);
+        store_nvs_str(nvs_handle,  "ip", pwd_input->valuestring);
+        commit_nvs(nvs_handle);
+    }else{
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing SSID or password");
+        goto cleanup;
+        return ESP_FAIL;
+    }
+
+    goto cleanup;
+
+    cleanup:
+        // free allocated memory
+        if(nvs_handle) close_nvs(nvs_handle);
+        nvs_handle = 0;
+        if(root) cJSON_Delete(root);
+        root = NULL;
+        if(buf) free(buf);
+        buf = NULL;
+
+    // Send response
+    const char *resp = "OK";
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
 esp_err_t read_endpoint_handle(httpd_req_t *req)
 {
     float temperature = 0.0f, humidity = 0.0f;
