@@ -3,6 +3,7 @@ idf_component_register(SRCS "main.c"
                                 "fs/fatfs_driver.c" "fs/nvs_driver.c"
                                 "app/main_app.c"
                                 "webserver/app.c" "webserver/controller.c"
+                                "webserver/ws.c"
 
                                 "sensors/ldr.c" "sensors/water_level.c"
                                 "sensors/soil_sensor.c" "sensors/adc.c"
@@ -27,6 +28,7 @@ idf_component_register(SRCS "main.c"
                         esp_rom
                         hd44780
                         esp_driver_ledc
+                        espressif__esp_websocket_client
                         )
 
 # fatfs_create_spiflash_image(storage "storage" FLASH_IN_PROJECT PRESERVE_TIME)
