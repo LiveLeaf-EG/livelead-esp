@@ -40,13 +40,44 @@
             border-radius: 15px;
             width: 200px;
         }
+                h1 {
+            font-size: x-large;
+            font-weight: 100;
+            background-color: black;
+            color: white;
+            padding: 5px;
+        }
+
+        form * {
+            display: block;
+            margin: 5px;
+            font-size: medium;
+            padding: 10px;
+        }
+
+        h2 {
+            font-size: large;
+            margin: 5;
+            padding: 0;
+        }
+
+        p {
+            font-style: italic;
+            color: gray;
+            margin: 10px;
+            padding: 5px;
+            border-left: gray 2px solid;
+        }
         .title {
             font-size: larger;
+            color: white;
         }
         .data {
+            color: white;
             font-size: xx-large;
             font-weight: 800;
         }
+
     </style>
 </head>
 <body>
@@ -78,9 +109,30 @@
 
         <div>
             <p class="title">Light</p>
-            <p class="data" id="lamp">0 %</p>
+            <p class="data" id="lamp">0 Lux</p>
             <small id="lamp_raw">4095</small>
         </div>
+    </main>
+    <main>
+        <form action="javascript:void(0);">
+            <h2>Wifi Station Settings</h2>
+
+            <input type="text" name="ssid" id="ssid" required maxlength="31" placeholder="SSID">
+            <input type="password" name="pwd" id="pwd" required maxlength="63" minlength="8" placeholder="Password">        
+
+            <input type="submit" value="Save" onclick="submitWifiData()">
+            <p id="wifi_respond"></p>
+        </form>
+
+        <form action="javascript:void(0)">
+            <h2>Wifi Station Settings</h2>
+
+            <input type="text" name="token" id="token" required maxlength="256" minlength="256" placeholder="Auth Token">
+            <input type="text" name="url" id="url" required maxlength="256" minlength="256" placeholder="Backend IP">
+
+            <input type="submit" value="Save" onclick="submitAuthToken()">
+            <p id="auth_respond"></p>
+        </form>
     </main>
     <script>
         async function getData() {
@@ -114,7 +166,7 @@
             tank.innerText = `${Math.round((100 - (Number(serverResponse.tank) / 4095) * 100))} %`
             tank_raw.innerText = serverResponse.tank
 
-            lamp.innerText = `${Math.round((100 - (Number(serverResponse.lamp) / 4095) * 100))} %`
+            lamp.innerText = `${Math.round((100 - (Number(serverResponse.lamp) / 4095) * 100))} Lux`
             lamp_raw.innerText = serverResponse.lamp
         }
 
@@ -123,6 +175,48 @@
         setInterval(() => {
             getData()
         }, 3000);
+
+
+                function submitWifiData(){
+            const ssid = document.getElementById("ssid").value;
+            const pwd = document.getElementById("pwd").value;
+
+            const body = {
+                "ssid": ssid,
+                "pwd": pwd
+            }
+
+            sendPost(body, "/setup/wifi", "wifi_respond")
+        }
+
+        function submitAuthToken(){
+            const token = document.getElementById("token").value;
+            const url = document.getElementById("url").value;
+
+            const body = {
+                "token": token,
+                "url": url
+            }
+
+            sendPost(body, "/setup/token", "auth_respond")
+        }
+
+        async function sendPost(body, endpoint, resultTagId) {
+
+            const response = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body)
+            });
+
+            // if your server responds with text
+            const serverResponse = await response.text();
+
+            const msg = document.getElementById(resultTagId);
+            msg.innerText = `Server Response: ${serverResponse}`;
+        }
     </script>
 </body>
 </html>
