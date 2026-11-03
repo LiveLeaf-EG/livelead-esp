@@ -127,4 +127,6 @@ void lcd_print_log(hd44780_t *lcd, char* log){
     
     lcd_set_cursor(lcd, 0, 1);
     lcd_write_str(lcd, str);
+
+    vTaskDelay(pdMS_TO_TICKS(2000));
 }
