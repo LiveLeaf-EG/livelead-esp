@@ -1,8 +1,12 @@
 #include "sta.h"
+#include "app/main_app.h"
+#include "devices/lcd.h"
 #include "esp_check.h"
 #include "esp_err.h"
 #include "esp_wifi_types_generic.h"
 #include "fs/nvs_driver.h"
+#include "webserver/ws.h"
+#include "wifi/ap.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,6 +39,7 @@ static void event_handler(void* arg, esp_event_base_t event_base,
         } else {
             xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
             ESP_LOGI(TAG,"connect to the AP fail");
+            wifi_ap_setup();
         }
         
     // wifi is connected! printing the IP, reset the retry counter and update 
@@ -44,6 +49,9 @@ static void event_handler(void* arg, esp_event_base_t event_base,
         ESP_LOGI(TAG, "got ip:" IPSTR, IP2STR(&event->ip_info.ip));
         s_retry_num = 0;
         xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+    }
+    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED) {
+        app_websocket_start();
     }
 }
 
