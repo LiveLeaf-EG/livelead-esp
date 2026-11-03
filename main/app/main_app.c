@@ -31,7 +31,7 @@ esp_err_t start_setup_server(){
     return ESP_OK;
 }
 
-Metrics_t get_formatted_metrics(){
+Metrics_t get_metrics(){
     Metrics_t metrics;
 
     if(dht11_read(&metrics.temp, &metrics.humidity) != ESP_OK) {
@@ -62,7 +62,7 @@ void statues_updater(void *pvParameters){
     while (1) {
         lcd_print_wifi(lcd);
         
-        Metrics_t metrics = get_formatted_metrics();
+        Metrics_t metrics = get_metrics();
 
         lcd_print_value(lcd, "TEMP", metrics.temp, "C", (metrics.temp < 40));
         vTaskDelay(pdMS_TO_TICKS(3000));

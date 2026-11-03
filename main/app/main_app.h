@@ -20,5 +20,6 @@ typedef struct {
 
 esp_err_t start_setup_server();
 esp_err_t start_app();
+Metrics_t get_metrics();
 
 #endif
