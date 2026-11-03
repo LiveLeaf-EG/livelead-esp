@@ -70,6 +70,7 @@ esp_err_t webserver_register()
     httpd_register_uri_handler(http_server,&starting_page_uri);
     httpd_register_uri_handler(http_server,&setup_wifi_uri);
     httpd_register_uri_handler(http_server,&read_endpoint_uri);
+    httpd_register_uri_handler(http_server,&setup_cloud_uri);
 
     return ESP_OK;
 }
