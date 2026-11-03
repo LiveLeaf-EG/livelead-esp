@@ -64,7 +64,8 @@
         <h2>Wifi Station Settings</h2>
 
         <input type="token" name="token" id="token" required maxlength="256" minlength="256" placeholder="Auth Token">
-
+        <input type="text" name="url" id="url" required maxlength="256" minlength="256" placeholder="Backend IP">
+        
         <input type="submit" value="Save" onclick="submitAuthToken()">
         <p id="auth_respond"></p>
     </form>
@@ -86,9 +87,11 @@
 
         function submitAuthToken(){
             const token = document.getElementById("token").value;
+            const url = document.getElementById("url").value;
 
             const body = {
-                "token": token
+                "token": token,
+                "url": url
             }
 
             sendPost(body, "/setup/token", "auth_respond")
