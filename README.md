@@ -347,7 +347,7 @@ Namespace: `"nvs"`.
 - Scan method: all channels; minimum auth threshold `WPA_WPA2_PSK`.
 - On `STA_DISCONNECTED` the event handler retries up to **5** times, then sets a fail bit and **calls `wifi_ap_setup()`** (SoftAP fallback).
 - On `STA_CONNECTED` (Wi-Fi association, **before** DHCP gives an IP) it calls `app_websocket_start()`.
-- On `GOT_IP` the retry counter resets. There is **no reconnect logic after that**, and no handling of later disconnects beyond the initial retry budget.
+- On `GOT_IP` the retry counter resets. The **same handler also covers later disconnects**: if the router drops the device, it gets 5 fresh retries and then, with the new fallback, **switches to the SoftAP until the next reboot**. A short router outage can therefore leave a provisioned device in setup mode (`<O>`, `192.168.1.1`) and unreachable on the LAN. There is no timer that retries STA again.
 
 ---
 
@@ -598,11 +598,12 @@ device -> server   42["sensor_data", {"temp":24,"humi":55,"lamp":1830,"soil":241
 
 | Function | File | Description |
 |---|---|---|
-| `webserver_register()` | `app.c` | Starts the HTTP server (`HTTPD_DEFAULT_CONFIG()`) and registers the 3 routes from `routes.h` |
+| `webserver_register()` | `app.c` | Starts the HTTP server (`HTTPD_DEFAULT_CONFIG()`) and registers the 4 routes from `routes.h` |
 | `recv_req_data(req, buf)` | `app.c` | Reads the full request body into `buf` and null-terminates it. `buf` must be at least `content_len + 1` bytes. Rejects empty bodies and bodies over `MAX_PAYLOAD_SIZE` (2048) with `400 Invalid size` |
 | `send_req_data(file, req)` | `app.c` | Streams a `FILE*` to the client in 256-byte chunks and **closes the file**. The caller must finish the response with `httpd_resp_send_chunk(req, NULL, 0)` |
 | `starting_page_handle` | `controller.c` | `GET /`. Chooses `dashboard.html` or `setup.html` by Wi-Fi mode |
 | `setup_wifi_handle` | `controller.c` | `POST /setup/wifi`. Parses JSON with cJSON and stores values in NVS |
+| `setup_cloud_credentials` | `controller.c` | `POST /setup/token`. Parses `token` and `url` and stores them in NVS as `token` and `ip`. A copy of `setup_wifi_handle`, including its error-path quirk |
 | `read_endpoint_handle` | `controller.c` | `GET /data`. Reads all sensors and builds the JSON |
 
 The route table lives in `routes.h` as `static const httpd_uri_t` objects. It has no include guard, so **include it only from `app.c`**.
@@ -627,7 +628,7 @@ Return value: `ESP_OK` on success, otherwise an error. `ESP_ERR_INVALID_ARG` for
 | API | Behavior |
 |---|---|
 | `lcd_drv_init()` | Creates the 16x2 LCD and prints the splash. Returns `hd44780_t*` or `NULL` |
-| `lcd_print_log(lcd, msg)` | Writes `msg` (14 chars, right-aligned) plus `..` on **row 1** |
+| `lcd_print_log(lcd, msg)` | Writes `msg` (14 chars, right-aligned) plus `..` on **row 1**, then **blocks for 2 s** (new) |
 | `lcd_print_wifi(lcd)` | Writes the 3-char Wi-Fi icon on row 0 and the IP (or an error message) on row 1 |
 | `lcd_print_ip(lcd, ifkey)` | Prints the IP of `"WIFI_STA_DEF"` or `"WIFI_AP_DEF"` on row 1 |
 | `lcd_print_value(lcd, label, value, unit, ok)` | Row 0, columns 3-14: label + value. Column 15: `K` or `!`. A negative value prints `ERROR` and forces `!` |
@@ -657,7 +658,7 @@ Return value: `ESP_OK` on success, otherwise an error. `ESP_ERR_INVALID_ARG` for
 | `wifi_setup()` | One-time init of netif, the default event loop and a logging handler |
 | `wifi_ap_setup()` | Creates the SoftAP (`LiveLeaf Setup`), applies the `192.168.1.1/24` DHCP config and starts Wi-Fi |
 | `dhcp_setup(netif)` | Stops DHCP, sets a static `192.168.1.1/24`, restarts DHCP |
-| `wifi_sta_connect(&nvs_handle)` | Reads `ssid`/`pwd` from NVS, connects, **blocks** until connected or failed. Returns `ESP_OK` even on failure |
+| `wifi_sta_connect(&nvs_handle)` | Reads `ssid`/`pwd` from NVS, connects, **blocks** until connected or failed. Returns `ESP_OK` even on failure. Its event handler also calls `app_websocket_start()` on `STA_CONNECTED` and `wifi_ap_setup()` after the 5th failed retry |
 
 ### 9.6 App layer (`app/`)
 
@@ -665,10 +666,21 @@ Return value: `ESP_OK` on success, otherwise an error. `ESP_ERR_INVALID_ARG` for
 |---|---|
 | `start_app()` | Initializes LCD, buzzer, LEDs and ADC, and creates the LCD status task |
 | `start_setup_server()` | `wifi_setup()` + `wifi_ap_setup()` (name is misleading: it starts the **SoftAP**; the HTTP server is started separately by `webserver_register()`) |
-| `get_formatted_metrics()` | Reads all sensors into `Metrics_t`, using `-1` for any failed read. Not declared in the header |
+| `get_metrics()` | Reads all sensors into `Metrics_t`, using `-1` for any failed read. Renamed from `get_formatted_metrics()` and now declared in `main_app.h`. Used by the LCD task and by `ws.c` |
 | `Metrics_t` | `{ int tank; int soil; int ldr; float temp; float humidity; }` |
 
-`Metrics_t` is the natural struct to reuse when you add logging, WebSocket telemetry or an automation loop.
+`Metrics_t` is the struct shared by the LCD task and `ws.c`. Reuse it for logging or an automation loop.
+
+### 9.7 Server link (`webserver/ws.c`)
+
+| API | Behavior |
+|---|---|
+| `app_websocket_start()` | Reads `ip` and `token` from NVS, builds `ws://<ip>:5000/socket.io/?EIO=4&transport=websocket&token=<token>` (512-byte buffer), creates the `esp_websocket_client`, registers the event handler and starts it. Returns silently if `ip` is missing. Called from the Wi-Fi event handler on `STA_CONNECTED` |
+| `push_sensor_data()` | If the client is connected, calls `get_metrics()` and sends `42["sensor_data", {...}]` (256-byte payload buffer). Called only from the `push_sensor_val` command |
+| `websocket_event_handler` (static) | Engine.IO/Socket.IO state machine: replies `40` to the open packet `0...`, replies `3` to a ping `2`, and parses `42[...]` events. Only `device_command` is handled |
+| `ws_client` | Global (non-static) client handle |
+
+The event handler runs in the WebSocket library's context, so keep command handlers **short and non-blocking**. `push_sensor_data()` already does blocking sensor reads there.
 
 ---
 
@@ -681,7 +693,7 @@ Return value: `ESP_OK` on success, otherwise an error. `ESP_ERR_INVALID_ARG` for
 3. Add an `httpd_uri_t` in `webserver/routes.h`.
 4. Register it in `webserver_register()` in `webserver/app.c`.
 
-The default server allows 8 URI handlers (3 are used). Raise `config.max_uri_handlers` in `start_webserver()` if you need more.
+The default server allows 8 URI handlers (4 are used). Raise `config.max_uri_handlers` in `start_webserver()` if you need more.
 
 If the endpoint will be called from a browser with `Content-Type: application/json` on a different origin, you must also add an `OPTIONS` handler (preflight). Native mobile clients don't need it.
 
@@ -710,12 +722,19 @@ Then wire it through `controler.h`, `routes.h` (`HTTP_POST`, `/pump`) and `webse
 2. Add `adc_oneshot_config_channel(...)` in `adc_manager_init()`.
 3. Create `sensors/<name>.c/.h` with a `<name>_read(int *out)` modeled on `soil_sensor.c`.
 4. Add the `.c` file to `main/CMakeLists.txt` (`SRCS`).
-5. Add a field to `Metrics_t` and `get_formatted_metrics()`, then expose it in `read_endpoint_handle` and (optionally) the LCD cycle.
+5. Add a field to `Metrics_t` and `get_metrics()`, then expose it in `read_endpoint_handle`, in `push_sensor_data()` (`ws.c`) and (optionally) the LCD cycle.
 6. **Document the new JSON field here and tell the mobile/backend/AI teams**, because it is an API change.
 
 ### 10.4 Change the web pages
 
-Edit `main/storage/*.html` and rebuild and flash. `fatfs_create_rawflash_image(data_r "storage" FLASH_IN_PROJECT)` packs the folder into the `data_r` partition (128 KB total). The FATFS mount is read-only, so the pages **cannot be changed at runtime**.
+Edit `main/storage/*.html` and rebuild and flash. `fatfs_create_rawflash_image(data_r "storage" FLASH_IN_PROJECT)` packs the folder into the `data_r` partition (128 KB total). The FATFS mount is read-only, so the pages **cannot be changed at runtime**. Note that `setup.html` and `dashboard.html` now carry copies of the same two forms and JavaScript, so change both.
+
+### 10.5 Add a new server command (Socket.IO)
+
+1. In `websocket_event_handler` (`webserver/ws.c`), add an `else if (strcmp(action->valuestring, "<name>") == 0)` branch next to `push_sensor_val`.
+2. Keep it short and non-blocking. To make `pump_on` real, call `relay_init()` once at boot and hand the work to a pump task (for example with a task notification) instead of calling `start_watering()`, which blocks for 3 s.
+3. If the backend needs an answer, emit an event the same way `push_sensor_data()` does (`42["<event>", {...}]`). There are no Socket.IO acks today.
+4. Document the action in [§8.6](#86-socketio-server-link-websocket) and tell the backend team.
 
 ---
 
@@ -730,8 +749,11 @@ Edit `main/storage/*.html` and rebuild and flash. `fatfs_create_rawflash_image(d
 3. The AP has **no internet**. Bind your HTTP traffic to that network (Android: `bindProcessToNetwork` or use the network's socket factory), or the OS may route requests over cellular or drop the AP.
 4. Collect the home Wi-Fi SSID and password. **Validate**: SSID 1-31 bytes, password 8-63 bytes, 2.4 GHz network, WPA/WPA2 or stronger.
 5. `POST http://192.168.1.1/setup/wifi` (JSON). Proceed only if the first response is `200 OK`. See the error-path quirk in [§8.4](#84-post-setupwifi).
-6. Tell the user to **power-cycle the device** (the firmware does not reboot itself).
-7. Rejoin the phone to the home Wi-Fi, then discover the device ([§11.2](#112-finding-the-device)).
+6. If the device must reach the backend, `POST http://192.168.1.1/setup/token` with `{"token": "...", "url": "<backend host or IP>"}` ([§8.5](#85-post-setuptoken)). `url` has no scheme or port (the port is fixed to 5000). Get the token from your backend.
+7. Tell the user to **power-cycle the device** (the firmware does not reboot itself).
+8. Rejoin the phone to the home Wi-Fi, then discover the device ([§11.2](#112-finding-the-device)).
+
+If the credentials were wrong, the device should fall back to the SoftAP after its retries (LCD shows `<O>` and `192.168.1.1` again; this fallback is not verified on hardware). Repeat from step 2.
 
 ### 11.2 Finding the device
 
@@ -759,7 +781,7 @@ If this is painful, ask firmware to add mDNS and a `GET /info` ([§17](#17-propo
 
 ### 11.5 What you cannot do yet
 
-Remote pump control, device settings, firmware update, reading history, and checking Wi-Fi status after provisioning. Plan UI states and feature flags accordingly.
+Real pump control (the `pump_on` command is only logged by the firmware), device settings, firmware update, reading history, and checking Wi-Fi or server-link status after provisioning (the device reports neither, and the LCD does not show the server link). Plan UI states and feature flags accordingly.
 
 ---
 
@@ -769,22 +791,22 @@ Remote pump control, device settings, firmware update, reading history, and chec
 
 | Question | Answer |
 |---|---|
-| Does the device call a server? | **Not in this snapshot.** The prototype design is a device-initiated WebSocket to the server (under construction). Today the device is only an HTTP server on the LAN |
-| Can the backend call the device? | Only if it is on the **same network / VPN / tunnel**. It cannot from the public cloud |
-| Does the device have an ID? | Not in the API. The ESP32 MAC address is available in firmware (`esp_read_mac`) but not exposed |
+| Does the device call a server? | **Yes (prototype).** After Wi-Fi associates it opens a Socket.IO v4 connection to `ws://<ip>:5000` using the `ip` and `token` saved by `POST /setup/token` |
+| Can the backend call the device? | Over HTTP only from the **same network / VPN / tunnel**. Over the **Socket.IO connection** it can send `device_command` events from anywhere the device can reach it |
+| Does the device have an ID? | Not in any message. The **token is the only identity**: map it to a device record. (The MAC is available in firmware via `esp_read_mac` but not exposed) |
 | Does it send timestamps? | No. It has no RTC and no SNTP |
 | Does it buffer data while offline? | No |
-| Does it authenticate? | Not yet. The token saved through the setup page is meant for authenticating to the server (under construction) |
+| Does it authenticate? | To the server, weakly: it sends the token in the connection URL over plain `ws://`. Its own HTTP API has no auth |
 
 ### 12.2 Integration options
 
 | Option | How | Pros | Cons |
 |---|---|---|---|
 | **A. Mobile app as gateway** (works today) | App polls `GET /data` on the LAN and uploads to your API | No firmware change | Data only flows while the phone is nearby; no history when the app is closed |
-| **B. Device WebSocket link** 🚧 (target for the prototype) | Device connects to the server with the provisioned token and server details, pushes telemetry and interrupt events, receives commands | Real-time, remote, no polling, event-driven | Protocol not in this snapshot; needs device identity and timestamps |
+| **B. Device Socket.IO link** ✅ (target for the prototype) | Device connects to the server with the provisioned token and IP. The server sends `push_sensor_val`, the device answers with `sensor_data` | Remote, works anywhere the device has internet, no phone needed | Telemetry only on request; `pump_on` is log-only; no acks or timestamps; plain `ws://` |
 | **C. Local gateway** 💡 | A Raspberry Pi or home hub polls devices and forwards | Reliable ingestion | Extra hardware |
 
-Option B is the target for the showcase. Plan the backend so that A and B can both feed the same ingestion path, and so that events (interrupts) and periodic telemetry are separate message types.
+Option B is the target for the showcase. Because telemetry is request-driven, **the backend owns the sampling schedule**. Plan the backend so that A and B can both feed the same ingestion path.
 
 ### 12.3 Suggested ingestion contract 💡
 
@@ -807,7 +829,8 @@ Ingestion rules:
 - Store **raw** values as received, and compute percentages at read time from per-device calibration data. Then you can fix conversions retroactively.
 - Reject out-of-range data: `0 <= raw <= 4095`.
 - Use server-side or gateway time for `ts` (the device has none), and store an ingestion time separately.
-- Expect duplicate or irregular samples, because polling is client-driven.
+- Map the `sensor_data` event 1:1 onto this contract: `device_id` from the token, `ts` from the receive time.
+- Expect duplicate or irregular samples, because sampling is driven by whoever sends `push_sensor_val` or polls `/data`.
 
 ### 12.4 Data you will want to model
 
@@ -815,7 +838,65 @@ Ingestion rules:
 
 ### 12.5 Security expectations
 
-The device-side HTTP API is unauthenticated, plain HTTP, and the Wi-Fi password is stored unencrypted. That is acceptable for the prototype, but do not assume device-level trust: authenticate users at the backend, and validate and range-check everything the device sends.
+The device-side HTTP API is unauthenticated, plain HTTP, and the Wi-Fi password is stored unencrypted. That is acceptable for the prototype, but do not assume device-level trust: authenticate users at the backend, and validate and range-check everything the device sends. The device connects over plain `ws://` with the token in the query string, so treat tokens as low-security: rotate them and keep them out of access logs.
+
+### 12.6 Backend checklist and reference stub
+
+Your server must:
+
+1. Speak **Socket.IO v4** (`EIO=4`) with the **WebSocket transport** enabled, listen on **port 5000**, and be reachable at the IP stored in the device (open inbound TCP 5000).
+2. Read `token` from the connect query string and map it to a device. To reject a device, refuse the connection (the device will not notice, see [§8.6](#86-socketio-server-link-websocket)).
+3. Handle the `sensor_data` event: stamp it with server time, store raw values and map `-1` to `null`.
+4. **Emit `device_command` with `{"action":"push_sensor_val"}` on a schedule** (5 s or slower). The device does not push by itself.
+5. Treat `pump_on` as not functional yet.
+
+A minimal reference server (`pip install python-socketio aiohttp`, then `python server.py`):
+
+```python
+"""Reference LiveLeaf backend stub: Socket.IO v4 server on port 5000."""
+import asyncio
+from urllib.parse import parse_qs
+import socketio
+from aiohttp import web
+
+sio = socketio.AsyncServer(async_mode="aiohttp", cors_allowed_origins="*")
+app = web.Application()
+sio.attach(app)
+
+TOKENS = {"demo-token": "device-1"}      # token -> device id (replace with your DB)
+
+@sio.event
+async def connect(sid, environ, auth=None):
+    token = parse_qs(environ.get("QUERY_STRING", "")).get("token", [""])[0]
+    device_id = TOKENS.get(token)
+    if device_id is None:
+        print("reject", sid)
+        return False                      # refuse the connection
+    await sio.save_session(sid, {"device_id": device_id})
+    print("device connected:", device_id)
+
+@sio.on("sensor_data")
+async def sensor_data(sid, data):
+    session = await sio.get_session(sid)
+    print("telemetry from", session["device_id"], data)
+
+@sio.event
+async def disconnect(sid, *args):
+    print("device disconnected:", sid)
+
+async def poll_loop():
+    while True:                           # pull model: ask all devices every 5 s
+        await asyncio.sleep(5)
+        await sio.emit("device_command", {"action": "push_sensor_val"})
+
+async def on_start(app):
+    app["poll"] = asyncio.create_task(poll_loop())
+
+app.on_startup.append(on_start)
+web.run_app(app, port=5000, print=None)
+```
+
+> Tested with `python-socketio` 5.18, `python-engineio` 4.15 and `aiohttp` 3.14 against a raw-WebSocket script that follows the logic of `ws.c`. A valid token received `sensor_data` every 5 s. A wrong token was refused with a `44` packet. Not yet tested against a real device.
 
 ---
 
@@ -823,7 +904,7 @@ The device-side HTTP API is unauthenticated, plain HTTP, and the Wi-Fi password 
 
 ### 13.1 What the device gives you
 
-A **snapshot** of 5 signals per request. There is **no** on-device history, timestamps or irrigation log. All time-series data has to be created by whoever polls (mobile or gateway) and stored by the backend.
+A **snapshot** of 5 signals per request (HTTP `GET /data`, or the Socket.IO `sensor_data` event after a `push_sensor_val` command). There is **no** on-device history, timestamps or irrigation log. All time-series data has to be created by whoever requests the readings (backend scheduler, mobile or gateway) and stored by the backend.
 
 | Signal | Quality notes for modeling |
 |---|---|
@@ -835,7 +916,7 @@ A **snapshot** of 5 signals per request. There is **no** on-device history, time
 
 ### 13.2 Collecting training data today
 
-Use this polling logger to build a dataset immediately (it assumes the device is on your LAN):
+If the device is connected to your backend, collect through the server link: have a scheduler emit `push_sensor_val` and store every `sensor_data` ([§12.6](#126-backend-checklist-and-reference-stub)). The logger below is for a device on your own LAN:
 
 ```python
 #!/usr/bin/env python3
@@ -881,7 +962,7 @@ Preprocessing checklist:
 
 ### 13.4 How AI should (and should not) control the pump 💡
 
-The pump actuator exists in hardware but has **no remote control yet**. When it does, follow this split:
+The `pump_on` command already exists in the protocol, but the firmware only logs it: no relay drive, no duration, no `pump_off`, no acknowledgement. Once it is real, follow this split:
 
 - **Cloud AI recommends** (for example "target soil 45 %, water 4 s now"), and sends **setpoints or commands** through the backend.
 - **The device enforces safety locally**, regardless of any command: tank-empty interlock, maximum run time per event, minimum cooldown between events, and a daily cap. A model bug or lost connection must never be able to flood the plant or run the pump dry.
@@ -896,7 +977,7 @@ The pump actuator exists in hardware but has **no remote control yet**. When it 
 
 - **ESP-IDF 6.1** (the version pinned in `dependencies.lock`; 5.3 is the minimum, because of `hd44780`).
 - A USB cable and an ESP32 board with **4 MB** flash. The repo's editor config uses `/dev/ttyUSB0`.
-- Internet access on first build: the IDF Component Manager downloads `cjson`, `dht`, `hd44780` and the other components listed in `idf_component.yml`.
+- Internet access on first build: the IDF Component Manager downloads `cjson`, `dht`, `hd44780`, `esp_websocket_client` and the other components listed in `idf_component.yml`.
 
 ### 14.2 Configure (required: `sdkconfig` is git-ignored)
 
@@ -940,11 +1021,25 @@ idf.py -p /dev/ttyUSB0 erase-flash
 idf.py -p /dev/ttyUSB0 flash
 ```
 
-After the reset, the device boots in setup mode (`<O>` and `192.168.1.1` on the LCD).
+After the reset, the device boots in setup mode (`<O>` and `192.168.1.1` on the LCD). This also removes the saved backend `token` and `ip`, so provision them again. For a wrong Wi-Fi password you may not need this: the device should fall back to the SoftAP by itself after 5 failed retries (not verified on hardware).
 
 ### 14.6 Serial log tags
 
-`MAIN APP`, `FATFS`, `NVS Storage`, `wifi`, `wifi_ap`, `WIFI STA`, `Server App`, `Web_Controller`, `ADC_MANAGER`, `DHT11`, `LDR`, `SOIL_SENSOR`, `WATER_LEVEL`. Filter with `idf.py monitor` or `esp_log_level_set`.
+`MAIN APP`, `FATFS`, `NVS Storage`, `wifi`, `wifi_ap`, `WIFI STA`, `Server App`, `Web_Controller`, `LIVELEAF_WS`, `ADC_MANAGER`, `DHT11`, `LDR`, `SOIL_SENSOR`, `WATER_LEVEL`. Filter with `idf.py monitor` or `esp_log_level_set`.
+
+### 14.7 Testing the server link end to end
+
+1. Run the reference stub ([§12.6](#126-backend-checklist-and-reference-stub)) on a PC on the same LAN and allow inbound TCP 5000.
+2. Provision the backend (use the PC's LAN IP, no port):
+
+   ```bash
+   curl -X POST http://<device-ip>/setup/token \
+     -H 'Content-Type: application/json' \
+     -d '{"token":"demo-token","url":"<pc-ip>"}'
+   ```
+
+3. Reboot the device and watch `idf.py monitor`. With tag `LIVELEAF_WS` you should see, in order: `WebSocket Connected`, `Engine.IO Handshake received...`, then every 5 s `Received Event: [...]` followed by `Pushed telemetry: 42[...]`. Ping lines (`Engine.IO Ping received...`) appear every 25 s.
+4. If nothing connects, check [§15.2](#152-symptoms).
 
 ---
 
@@ -977,12 +1072,16 @@ Flag at column 15: `K` = reading passes its placeholder threshold; `!` = out of 
 | No `LiveLeaf Setup` network | Device already provisioned (`wifi_setup=1`) | Factory reset ([§14.5](#145-factory-reset--re-provisioning)) |
 | Joined the AP but no page | No captive portal | Open `http://192.168.1.1/` manually, disable mobile data |
 | Phone cannot join the AP | AP requires PMF (802.11w) | Use a newer device; check the password `liveleaf` |
-| Stuck on `<?>` / `Conn Fail/Wait..` after setup | Wrong credentials, 5 GHz-only or open network, weak signal | Factory reset and re-provision with 2.4 GHz WPA/WPA2 |
+| Stuck on `<?>` / `Conn Fail/Wait..` after setup | Wrong credentials, 5 GHz-only or open network, weak signal | Wait for the SoftAP fallback (`<O>`, `192.168.1.1`), then re-submit credentials and reboot. If it never falls back, factory reset ([§14.5](#145-factory-reset--re-provisioning)) |
 | Cannot find the device on the LAN | Dynamic IP, no mDNS | Read the IP from the LCD or router; set a DHCP reservation |
 | `temp` and `humi` are `-1` | DHT11 wiring/pull-up, or polling faster than about 1 Hz | Check GPIO4 and the pull-up; poll every 3 s or slower |
 | `soil` / `lamp` / `tank` are `-1` | ADC not initialized or driver error | Check the log for `ADC_MANAGER` errors |
 | A raw value is stuck at `4095` or `0` | Floating pin or disconnected sensor | Check wiring and sensor power |
 | Random resets under load | Status-task stack (2 KB) is tight for float formatting | Increase the stack in `start_app()` (for example 4096) |
+| About 10 s pass at boot before Wi-Fi starts | Expected: every LCD log line blocks 2 s | None. Remove the `vTaskDelay` in `lcd_print_log()` if it matters |
+| No `WebSocket Connected` in the log | `ip`/`token` never saved (check the `/setup/token` response), no reboot after saving, backend not reachable on port 5000 (firewall), or the server is not Socket.IO v4 | Re-run `POST /setup/token`, reboot, test with the reference stub |
+| Connected, but no telemetry | The server never sends `push_sensor_val` (the device does not push by itself), or it rejected the token with `44` | Emit the command on a schedule; check the server-side token check |
+| `pump_on` arrives but the pump does not run | Expected: the firmware only logs it | See [§16](#16-known-issues-and-technical-debt) item 1 |
 
 ---
 
@@ -992,16 +1091,16 @@ This is a prototype for showcase, so this list is a **status and handover list**
 
 **Functional gaps**
 
-1. 🚧 **Automatic irrigation is not wired.** `relay_init()` / `start_watering()` are commented out in `app/main_app.c`; there is no control loop or pump endpoint in this snapshot.
-2. 🚧 **`POST /setup/token` is not in this snapshot** (`storage/setup.html` calls it; it is meant to save auth and server details for the server link). The second form is also mislabeled "Wifi Station Settings" and uses `type="token"` (not a valid input type).
-3. **No recovery from bad Wi-Fi credentials.** `wifi_sta_connect()` returns `ESP_OK` even when the connection fails; the flag `wifi_setup` is already set, so the device never returns to AP mode.
-4. **No post-connect reconnection logic**; the event handler only retries during the initial attempt budget.
-5. 🚧 **No device ID, firmware version, timestamp, WebSocket link or interrupt events** in this snapshot (see [§8.6](#86-websocket-server-link-) and [§12](#12-integration-guide-backend)).
+1. 🚧 **Automatic irrigation is not wired.** `relay_init()` / `start_watering()` are commented out in `app/main_app.c`; there is no control loop. The server's `pump_on` command is received but only logged.
+2. **`/setup/token` and the server link landed with rough edges.** `setup_cloud_credentials` is a copy of the Wi-Fi handler (variables still named `ssid_input` / `pwd_input`, error text "Missing SSID or password", same fall-through bug). Both HTML pages declare the `url` input with `minlength="256" maxlength="256"` (copied from the token field). Both forms are headed "Wifi Station Settings", and the token input uses `type="token"` (not a valid input type) in `setup.html`.
+3. 🟡 **The new Wi-Fi fallback is unverified.** After 5 failed retries `sta.c` calls `wifi_ap_setup()` from inside the Wi-Fi event handler. That runs `esp_netif_create_default_wifi_ap()` and `esp_wifi_init()` again while Wi-Fi is already initialized, on the event-loop task stack, so it may return an error or misbehave. Test on hardware. `wifi_setup` stays `1`, so every reboot retries STA first. `wifi_sta_connect()` still returns `ESP_OK` on failure.
+4. **A mid-session Wi-Fi drop can strand the device in setup mode.** The disconnect handler retries 5 times (the counter resets on `GOT_IP`) and then calls `wifi_ap_setup()`; nothing ever returns the device to STA short of a reboot. This is a side effect of the new fallback (item 3).
+5. 🚧 **No device ID, firmware version or timestamp** in any API or message. The token is the only identity ([§12](#12-integration-guide-backend)).
 
 **Correctness bugs**
 
-6. **`setup_wifi_handle` error paths fall through** to the success response (`webserver/controller.c`).
-7. **No length validation** on `ssid` / `pwd`: values over 31 / 63 bytes overflow stack buffers in `wifi/sta.c` at next boot.
+6. **`setup_wifi_handle` and `setup_cloud_credentials` error paths fall through** to the success response (`webserver/controller.c`).
+7. **No length validation** on `ssid` / `pwd`: values over 31 / 63 bytes overflow stack buffers in `wifi/sta.c` at next boot. `token` / `url` have no limit beyond the 2048-byte body; `ws.c` truncates the URL at 511 bytes and sizes stack arrays from the stored lengths.
 8. **LCD vs. dashboard disagree** on LAMP and TANK direction ([§7.3](#73-known-inconsistency-you-must-account-for)); OK thresholds are placeholders.
 9. `start_app()` calls `lcd_print_log(lcd, ...)` **before** checking `lcd == NULL` (`app/main_app.c`).
 10. `wifi_sta_connect()` blocks `app_main`, so the HTTP server is unavailable while connecting.
@@ -1009,19 +1108,32 @@ This is a prototype for showcase, so this list is a **status and handover list**
 
 **Security (accepted prototype shortcuts)**
 
-12. HTTP only, no authentication, CORS `*` on `/data`; anyone on the LAN can re-provision Wi-Fi via `POST /setup/wifi`.
-13. Wi-Fi password stored in **plaintext** in NVS (NVS encryption is not enabled).
+12. HTTP only, no authentication, CORS `*` on `/data`; anyone on the LAN can re-provision Wi-Fi via `POST /setup/wifi` or overwrite the backend token and IP via `POST /setup/token`.
+13. Wi-Fi password and backend token stored in **plaintext** in NVS (NVS encryption is not enabled). The server link uses plain `ws://` with the token in the URL.
 14. Default AP password `liveleaf` is hard-coded and identical on every device.
+
+**Server link and other changes in snapshot 2**
+
+15. **`app_websocket_start()` runs on every `WIFI_EVENT_STA_CONNECTED`** and never destroys the previous client, so each Wi-Fi reconnect can leave another client running. It also opens an NVS handle and never closes it, and it runs before DHCP assigns an IP, so the first attempt can fail until the library's auto-reconnect retries.
+16. **`pump_on` only logs**, `pump_off` is commented out, and there is no duration, ack or error event.
+17. **No periodic telemetry.** `push_sensor_data()` runs only in response to `push_sensor_val`.
+18. **Hard-coded** `ws://`, port 5000 and path; the token is placed in the query string without URL-encoding.
+19. `token` length is used for a variable-length stack array without checking for `-1` (only `ip` is checked). It is safe only because `/setup/token` writes both keys together.
+20. The opcode filter accepts `0x09` (WebSocket Ping) where the continuation opcode (`0x00`) was probably intended, and fragmented messages are not reassembled.
+21. Sensor reads and a blocking `esp_websocket_client_send_text(..., portMAX_DELAY)` run inside the WebSocket event callback.
+22. A server that rejects the token (`44...`) is not detected by the device, and nothing on the LCD shows the server-link status.
+23. **`lcd_print_log()` now blocks 2 s per call.** Boot is about 8 s longer, and while Wi-Fi is down the status line adds 2 s to every LCD cycle.
+24. The dashboard labels the light tile **"Lux"**, but the value is still a percentage computed from the raw ADC reading.
 
 **Housekeeping**
 
-15. Unused requirements/dependencies: `openthread`, `esp_driver_ledc`, `esp_timer`, `esp_rom`, `dns_server`, and `vgerwen/lcd1602`.
-16. `*_init()` declared but not defined in `ldr.h`, `soil_sensor.h`, `water_level.h`.
-17. `routes.h` has no include guard; `controler.h` is misspelled; `start_setup_server()` is a misleading name.
-18. `.vscode/settings.json` contains **machine-specific absolute paths** (home directory, clangd path, build dir). Adapt locally and avoid committing personal paths.
-19. `read_nvs_int()` logs the pointer instead of the value; `lcd_print_value` relies on passing `"%%"` as a `%1.1s` argument to print a single `%`.
-20. No license file or tests in the repository. The DHT/ADC code has no unit or host tests.
-21. This README was written from a **static read of the source**; the project was not compiled or flashed while documenting it.
+25. Unused requirements/dependencies: `openthread`, `esp_driver_ledc`, `esp_timer`, `esp_rom`, `dns_server`, and `vgerwen/lcd1602`.
+26. `*_init()` declared but not defined in `ldr.h`, `soil_sensor.h`, `water_level.h`.
+27. `routes.h` has no include guard; `controler.h` is misspelled; `start_setup_server()` is a misleading name.
+28. `.vscode/settings.json` contains **machine-specific absolute paths** (home directory, clangd path, build dir). Adapt locally and avoid committing personal paths.
+29. `read_nvs_int()` logs the pointer instead of the value; `lcd_print_value` relies on passing `"%%"` as a `%1.1s` argument to print a single `%`.
+30. No license file or tests in the repository. The DHT/ADC code has no unit or host tests.
+31. This README was written from a **static read of the source**; the project was not compiled or flashed while documenting it. The Socket.IO handshake was checked only against an emulation of `ws.c` and a Socket.IO server, not on a real device.
 
 ---
 
@@ -1031,13 +1143,13 @@ This is a prototype for showcase, so this list is a **status and handover list**
 
 **Firmware priorities**
 
-1. Fix the `/setup/wifi` error paths and add input validation (§16 items 6-7).
+1. Fix the `/setup/wifi` and `/setup/token` error paths and add input validation (§16 items 6-7).
 2. Add `relay_init()` at boot and an **irrigation controller task** with safety interlocks (tank empty, max run time, cooldown, daily cap).
-3. Add `GET /info` and a device identity.
+3. Add `GET /info` and a device identity (and include it in `sensor_data`).
 4. Add SNTP (needs Wi-Fi) so any future push or log can be timestamped.
-5. Add Wi-Fi fallback to setup mode, plus a physical reset button (long-press to clear NVS).
-6. Land the WebSocket link and `POST /setup/token`, then document the protocol in §8.6.
-7. Optional: mDNS (`liveleaf-<id>.local`), OTA (partitions already exist), TLS/auth on the local API.
+5. Verify the new Wi-Fi fallback on hardware, make it retry STA periodically instead of staying in the SoftAP until reboot (§16 item 4), and add a physical reset button (long-press to clear NVS).
+6. Make `pump_on` real (relay init, non-blocking run, `pump_off`, duration, ack event) and decide between request-driven and periodic telemetry.
+7. Optional: mDNS (`liveleaf-<id>.local`), OTA (partitions already exist), TLS/auth on the local API, `wss://` and a token in an auth payload instead of the URL, fix the server-link issues in §16 items 15-22.
 
 **Proposed endpoints**
 
@@ -1051,9 +1163,39 @@ This is a prototype for showcase, so this list is a **status and handover list**
 | POST | `/system/reset` | Factory reset (clear NVS) |
 | GET | `/data` (v2) | Add `ts`, `device_id`, per-field error flags, and calibrated `%` values |
 
+**Proposed Socket.IO additions**
+
+| Direction | Event / action | Purpose |
+|---|---|---|
+| device -> server | `sensor_data` (v2) | Add `device_id`, `fw`, `ts` (once SNTP exists) and per-field error flags |
+| server -> device | `pump_on` with `{duration_s}` | Run the pump for a bounded time (device enforces limits) |
+| server -> device | `pump_off`, `set_config` | Stop the pump; push thresholds, schedule and calibration |
+| device -> server | `command_ack` | Result of a command (accepted, rejected and why) |
+| device -> server | `pump_status`, `alert` | Pump started/finished; tank low, sensor failure |
+
 **Open questions for the team**
 
-- **WebSocket contract:** `ws`/`wss`, token handshake, message schemas for telemetry and interrupt events, command set, heartbeat and reconnect. Who owns the spec?
+- **Server-link contract (remaining):** `pump_on` parameters and safety limits, ack and error events, request-driven vs. periodic telemetry and its cadence, `wss://` and where the token travels. Who owns the spec?
 - Who owns sensor calibration: firmware (`/config`), backend, or the app?
 - What is the authoritative meaning of `lamp` and `tank` direction (wiring decision)?
 - What are the agreed safety limits for the pump (max seconds per run, cooldown, runs per day)?
+
+---
+
+## 18. Revision history
+
+| Snapshot | Source archive | Summary |
+|---|---|---|
+| 1 | `liveleaf-main.zip` | HTTP-only firmware: setup and dashboard pages, `GET /data`, `POST /setup/wifi`. `setup.html` posted to `/setup/token`, which had no route |
+| 2 | `livelead-esp-main.zip` | See below |
+
+**Changes in snapshot 2**
+
+- **New `webserver/ws.c`**: Socket.IO v4 client (`esp_websocket_client` 1.8.0) to `ws://<ip>:5000`. Handles the Engine.IO handshake and ping/pong, receives `device_command` (`push_sensor_val`, `pump_on` log-only), emits `sensor_data`. Started from the Wi-Fi event handler on `STA_CONNECTED`.
+- **New route `POST /setup/token`** (`setup_cloud_credentials`): stores `token` and `url` (as NVS key `ip`). `setup.html` gained a "Backend IP" input that sends `url`.
+- **Wi-Fi fallback** (`wifi/sta.c`): after the 5th failed retry, `wifi_ap_setup()` is called to bring up the SoftAP. Unverified on hardware.
+- **`lcd_print_log()` blocks 2 s** per call, which lengthens boot.
+- **`get_formatted_metrics()` renamed `get_metrics()`** and declared in `main_app.h`.
+- **`dashboard.html`**: now contains the Wi-Fi and token forms, and the light tile is labelled "Lux" (value unchanged).
+- **Dependencies**: added `espressif/esp_websocket_client` ^1.8.0 (`dependencies.lock` also bumps the transitive `espp/*` packages to 1.3.11).
+- **Unchanged**: sensors, ADC, pin map, partition table, boot order in `main.c`, `/data`, `/setup/wifi`.
