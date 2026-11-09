@@ -15,6 +15,7 @@
 #include "./app/main_app.h"
 #include "./wifi/sta.h"
 #include "./webserver/app.h"
+#include "./wifi/ntp.h"
 
 void app_main(void)
 {
@@ -40,15 +41,18 @@ void app_main(void)
     }
     
     
-    start_app();
-
+    
     if(!is_wifi_setup){
         start_setup_server();
     }else{
         wifi_sta_connect(&handle);
+        start_app();
     }
+    start_mdns();
     
     webserver_register();
+
+    print_time();
 
     close_nvs(handle);
 }
