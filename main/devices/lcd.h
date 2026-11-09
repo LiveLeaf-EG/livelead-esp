@@ -1,6 +1,8 @@
 #pragma once
 #include "esp_err.h"
-#include "hd44780.h"
+// #include "hd44780.h"
+
+typedef int hd44780_t ;
 
 hd44780_t* lcd_drv_init(void);
 void lcd_print_log(hd44780_t *lcd, char* log);
