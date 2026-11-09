@@ -61,12 +61,26 @@
     </form>
 
     <form action="javascript:void(0)">
-        <h2>Wifi Station Settings</h2>
+        <h2>WebServer and Remote Settings</h2>
 
-        <input type="token" name="token" id="token" required maxlength="256" minlength="256" placeholder="Auth Token">
-        <input type="text" name="url" id="url" required maxlength="256" minlength="256" placeholder="Backend IP">
+        <input type="token" name="token" id="token" required maxlength="256" placeholder="Auth Token">
+        <input type="text" name="url" id="url" required maxlength="256" placeholder="Backend IP">
         
         <input type="submit" value="Save" onclick="submitAuthToken()">
+        <p id="auth_respond"></p>
+    </form>
+
+    <form action="javascript:void(0)">
+        <h2>Soil Moisture Calibration</h2>
+        <input type="submit" value="Calibrate Wet Soil" onclick="calibrate('soil')">
+        <p>Add the sensor in the water then click Calibrate</p>
+        <p id="auth_respond"></p>
+    </form>
+    
+    <form action="javascript:void(0)">
+        <h2>Tank Water Level Calibration</h2>
+        <input type="submit" value="Calibrate Full Tank" onclick="calibrate('tank')">
+        <p>Fill 100% of the tank then click Calibrate</p>
         <p id="auth_respond"></p>
     </form>
 
@@ -101,6 +115,23 @@
 
             const response = await fetch(endpoint, {
             method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body)
+            });
+
+            // if your server responds with text
+            const serverResponse = await response.text();
+
+            const msg = document.getElementById(resultTagId);
+            msg.innerText = `Server Response: ${serverResponse}`;
+        }
+
+        async function calibrate(type) {
+
+            const response = await fetch(`/calibrate/${type}`, {
+            method: "GET",
             headers: {
                 "Content-Type": "application/json"
             },
