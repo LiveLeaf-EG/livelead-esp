@@ -108,8 +108,8 @@
         </div>
 
         <div>
-            <p class="title">Light</p>
-            <p class="data" id="lamp">0 Lux</p>
+            <p class="title">Light (PPFD)</p>
+            <p class="data" id="lamp">0 µmol/m²/s</p>
             <small id="lamp_raw">4095</small>
         </div>
     </main>
@@ -124,15 +124,29 @@
             <p id="wifi_respond"></p>
         </form>
 
-        <form action="javascript:void(0)">
-            <h2>Wifi Station Settings</h2>
+    <form action="javascript:void(0)">
+        <h2>WebServer and Remote Settings</h2>
 
-            <input type="text" name="token" id="token" required maxlength="256" minlength="256" placeholder="Auth Token">
-            <input type="text" name="url" id="url" required maxlength="256" minlength="256" placeholder="Backend IP">
+        <input type="token" name="token" id="token" required maxlength="256" placeholder="Auth Token">
+        <input type="text" name="url" id="url" required maxlength="256" placeholder="Backend IP">
+        
+        <input type="submit" value="Save" onclick="submitAuthToken()">
+        <p id="auth_respond"></p>
+    </form>
 
-            <input type="submit" value="Save" onclick="submitAuthToken()">
-            <p id="auth_respond"></p>
-        </form>
+    <form action="javascript:void(0)">
+        <h2>Soil Moisture Calibration</h2>
+        <input type="submit" value="Calibrate Wet Soil" onclick="calibrate('soil')">
+        <p>Add the sensor in the water then click Calibrate</p>
+        <p id="auth_respond"></p>
+    </form>
+    
+    <form action="javascript:void(0)">
+        <h2>Tank Water Level Calibration</h2>
+        <input type="submit" value="Calibrate Full Tank" onclick="calibrate('tank')">
+        <p>Fill 100% of the tank then click Calibrate</p>
+        <p id="auth_respond"></p>
+    </form>
     </main>
     <script>
         async function getData() {
@@ -154,7 +168,7 @@
             const tank_raw = document.getElementById("tank_raw");
             const lamp_raw = document.getElementById("lamp_raw");
             
-            soil.innerText = `${Math.round((100 - (Number(serverResponse.soil) / 4095) * 100))} %`
+            soil.innerText = `${serverResponse.soil} %`
             soil_raw.innerText = serverResponse.soil
 
             temp.innerText = `${serverResponse.temp} °C`
@@ -163,11 +177,35 @@
             humi.innerText = `${serverResponse.humi} %`
             humi_raw.innerText = serverResponse.humi
 
-            tank.innerText = `${Math.round((100 - (Number(serverResponse.tank) / 4095) * 100))} %`
+            tank.innerText = `${serverResponse.tank} %`
             tank_raw.innerText = serverResponse.tank
 
-            lamp.innerText = `${Math.round((100 - (Number(serverResponse.lamp) / 4095) * 100))} Lux`
+
+
+            const rawAdc = Number(serverResponse.lamp) || 0;
+
+            // Convert 12-bit ADC (0 - 4095) to Voltage (0 - 3.3V)
+            const vOut = (rawAdc * 3.3) / 4095;
+
+            // Threshold check (raw ADC <= 50 or vOut close to 0)
+            if (rawAdc <= 50 || vOut <= 0.05) {
+                lamp.innerText = "0 µmol/m²/s";
+            } else if (vOut >= 3.29) {
+                // Avoid division by zero if vOut reaches full scale (3.3V)
+                lamp.innerText = "0 µmol/m²/s";
+            } else {
+                // Standard voltage divider formula: R_ldr = (R_fixed * (V_in - V_out)) / V_out
+                const rLdr = (10000 * (3.3 - vOut)) / vOut;
+
+                // Ensure rLdr is valid before exponential calculation
+                const lux = Math.pow((500 * 1000) / Math.max(rLdr, 1), 1.4);
+                const ppfd = Math.round(lux / 60);
+
+                lamp.innerText = `${ppfd} µmol/m²/s`;
+            }
             lamp_raw.innerText = serverResponse.lamp
+
+            
         }
 
         getData()
@@ -205,6 +243,23 @@
 
             const response = await fetch(endpoint, {
             method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body)
+            });
+
+            // if your server responds with text
+            const serverResponse = await response.text();
+
+            const msg = document.getElementById(resultTagId);
+            msg.innerText = `Server Response: ${serverResponse}`;
+        }
+
+        async function calibrate(type) {
+
+            const response = await fetch(`/calibrate/${type}`, {
+            method: "GET",
             headers: {
                 "Content-Type": "application/json"
             },
