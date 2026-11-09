@@ -2,4 +2,4 @@
 
 void relay_init(void);
 
-void start_watering(void);
+void start_watering(int* delay);
