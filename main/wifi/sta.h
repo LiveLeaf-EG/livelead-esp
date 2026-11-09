@@ -11,6 +11,5 @@
 
 esp_err_t wifi_sta_connect(nvs_handle_t *handle);
 void start_mdns(void);
-void initialize_ntp(void);
 
 #endif
