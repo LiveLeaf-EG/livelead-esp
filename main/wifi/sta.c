@@ -9,6 +9,7 @@
 #include "wifi/ap.h"
 #include <stddef.h>
 #include <stdio.h>
+#include "mdns.h"
 #include <string.h>
 
 #define ESP_MAXIMUM_RETRY   5
@@ -169,4 +170,14 @@ esp_err_t wifi_sta_connect(nvs_handle_t *handle)
     }
 
     return ESP_OK;
+}
+
+void start_mdns(void)
+{
+    ESP_ERROR_CHECK(mdns_init());
+    ESP_ERROR_CHECK(mdns_hostname_set("liveleaf"));
+    ESP_ERROR_CHECK(mdns_instance_name_set("LiveLeaf Demo Device"));
+
+    // Optional: advertise a service so clients can discover it by type
+    ESP_ERROR_CHECK(mdns_service_add("LiveLeaf", "_http", "_tcp", 80, NULL, 0));
 }
