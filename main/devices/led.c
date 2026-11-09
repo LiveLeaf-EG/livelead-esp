@@ -18,7 +18,7 @@
 #define RED_LED 14
 
 static bool red_led = false;
-static bool yellow_led = false;
+// static bool yellow_led = false;
 
 void led_config(void){
     // Configure the GPIO pin
@@ -41,14 +41,11 @@ void led_red_toggle(void){
     red_led = !red_led;
 }
 
+void led_yellow_off(void){
+    gpio_set_level(YELLOW_LED, 0);
+}
 
-void led_yellow_toggle(void){
-    if(yellow_led){
-        gpio_set_level(YELLOW_LED, 0);
-    }else{
-        gpio_set_level(YELLOW_LED, 1);
-    }
-
-    yellow_led = !yellow_led;
+void led_yellow_on(void){
+    gpio_set_level(YELLOW_LED, 1);
 }
 
