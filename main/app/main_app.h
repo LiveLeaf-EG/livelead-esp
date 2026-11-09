@@ -10,7 +10,9 @@
 
 typedef struct {
     int tank;
+    float tank_percent;
     int soil;
+    float soil_percent;
     int ldr;
     float temp;
     float humidity;
@@ -21,5 +23,6 @@ typedef struct {
 esp_err_t start_setup_server();
 esp_err_t start_app();
 Metrics_t get_metrics();
+void get_current_time(char* buffer);
 
 #endif
