@@ -10,6 +10,7 @@ static const char* TAG = "Server App";
 httpd_handle_t start_webserver() {
     httpd_handle_t server = NULL;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.max_uri_handlers = 10;
 
     if (httpd_start(&server, &config) == ESP_OK) {
         ESP_LOGI(TAG, "Server started successfully, registering URI handlers...");
@@ -68,9 +69,21 @@ esp_err_t webserver_register()
     httpd_handle_t http_server = start_webserver();
 
     httpd_register_uri_handler(http_server,&starting_page_uri);
+
     httpd_register_uri_handler(http_server,&setup_wifi_uri);
-    httpd_register_uri_handler(http_server,&read_endpoint_uri);
     httpd_register_uri_handler(http_server,&setup_cloud_uri);
+
+    httpd_register_uri_handler(http_server,&read_endpoint_uri);
+
+    httpd_register_uri_handler(http_server,&set_soil_calibration_uri);
+    httpd_register_uri_handler(http_server,&set_tank_calibration_uri);
+    
+    httpd_register_uri_handler(http_server,&send_metrics_logs_uri);
+    httpd_register_uri_handler(http_server,&send_watering_logs_uri);
+
+    httpd_register_uri_handler(http_server,&start_watering_uri);
+    httpd_register_uri_handler(http_server,&plant_set_info_uri);
+
 
     return ESP_OK;
 }
