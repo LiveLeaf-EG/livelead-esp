@@ -40,7 +40,7 @@ dependencies:
     - esp32s3
     version: 1.4.0
   espp/base_component:
-    component_hash: 376500a1dec3faa3ec3ce39d185177b62ee7ef09b6d09d303676efe5adb748d9
+    component_hash: 802b9a7c4329f2e046beada1beaf881b0f98265b3151fda86d0e8ffb5ccb8b7d
     dependencies:
     - name: espp/logger
       registry_url: https://components.espressif.com
@@ -52,7 +52,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.3.11
+    version: 1.4.2
   espp/dns_server:
     component_hash: 26f4dba164ca8efea778eaeb585b4352d45f15a4fda07480183462c845a927c0
     dependencies:
@@ -76,7 +76,7 @@ dependencies:
       type: service
     version: 1.3.10
   espp/format:
-    component_hash: 001f60a23f8be911a0f345f8db79e248759e217316b6505e8ae74f3a9fbe781e
+    component_hash: 5cb28e9efcc4700fe3dd8407613587a8081c65ab7b74653ebfdacbb29754ba2b
     dependencies:
     - name: idf
       require: private
@@ -84,9 +84,9 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.3.11
+    version: 1.4.2
   espp/logger:
-    component_hash: 6d7b9964e223f36e79a9b79c2e018753b7e5c41d7ce4ba8db1b5b37e22d6b379
+    component_hash: 0e5fe5be165a668cdaca3e77b33aee36ac051299d000510b41f2427e47e4aafa
     dependencies:
     - name: espp/format
       registry_url: https://components.espressif.com
@@ -98,9 +98,9 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.3.11
+    version: 1.4.2
   espp/socket:
-    component_hash: 3e72b89f34d40a5e1fad4f29cae562c4d9ee1c41c0cfe7f80de5769ef5e45b81
+    component_hash: a04a924e2d00b58f8c319dc43b2b6d41ac0fa698a23285484a06d5e9c8ead358
     dependencies:
     - name: espp/base_component
       registry_url: https://components.espressif.com
@@ -120,9 +120,9 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.3.11
+    version: 1.4.2
   espp/task:
-    component_hash: 3037862521e62aad20e87bd8e2f0a48af14b91196e1e2e9e4d0c0da340e6d7de
+    component_hash: 2b1292c307607e9fe772debdbd7b401a1bff7033b563d8817b16044b6210af64
     dependencies:
     - name: espp/base_component
       registry_url: https://components.espressif.com
@@ -134,9 +134,9 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.3.11
+    version: 1.4.2
   espp/thread_pool:
-    component_hash: 4867167b5b62bd214ccfa3049198f2e1f6d8ed7f62ff28a9f3596621512a14ef
+    component_hash: 423483a5b5c6d6e4431722720fb3c258a1f951a978d5628714313a84b3b077a9
     dependencies:
     - name: espp/base_component
       registry_url: https://components.espressif.com
@@ -152,7 +152,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.3.11
+    version: 1.4.2
   espressif/cjson:
     component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
     dependencies:
@@ -173,20 +173,20 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.8.0
+  espressif/mdns:
+    component_hash: b5b30022c46302eab89c1d2e3b6fb5918a627563a7462f0ee284b22b9a934967
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.14.0
   idf:
     source:
       type: idf
     version: 6.1.0
-  jef-sure/hd44780:
-    component_hash: 5dcd09a4adb0b6f566b920d8507d47ea2f7b2de5ad30d1dee1bc761134e41da9
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.3'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 0.1.2
   vgerwen/lcd1602:
     component_hash: ea0c4eb9d677b8fea81794b9ec6d8e71557261effeebb11cc5a0695b6687ffdd
     dependencies:
@@ -202,9 +202,9 @@ direct_dependencies:
 - espp/dns_server
 - espressif/cjson
 - espressif/esp_websocket_client
+- espressif/mdns
 - idf
-- jef-sure/hd44780
 - vgerwen/lcd1602
-manifest_hash: f55a7c98adfefddc3afa5f3e9289615db0b6279f960f6b6ee79b24425faa3676
+manifest_hash: cb2170ce2154ec47a422bbaece7b246a0a7b282c093dfbf9ae5dea3b6fe2f85c
 target: esp32
 version: 3.0.0

@@ -1,7 +1,11 @@
 idf_component_register(SRCS "main.c" 
-                                "wifi/driver.c" "wifi/ap.c" "wifi/sta.c"
+                                "wifi/driver.c" "wifi/ap.c" "wifi/sta.c" 
+                                "wifi/ntp.c"
+
                                 "fs/fatfs_driver.c" "fs/nvs_driver.c"
+
                                 "app/main_app.c"
+
                                 "webserver/app.c" "webserver/controller.c"
                                 "webserver/ws.c"
 
@@ -22,11 +26,9 @@ idf_component_register(SRCS "main.c"
                         esp_driver_gpio
                         driver
                         esp_adc
-                        openthread
                         freertos
-                        esp_timer
-                        esp_rom
-                        hd44780
+                        mdns
+                        # hd44780
                         esp_driver_ledc
                         espressif__esp_websocket_client
                         )

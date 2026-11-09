@@ -34,7 +34,8 @@
     "--compile-commands-dir=/home/mohamed/coding/esp32/liveleaf/build"
   ],
   "cSpell.words": [
-    "Recieving"
+    "Recieving",
+    "SNTP"
   ],
   "idf.flashType": "UART"
 }

@@ -19,5 +19,6 @@ dependencies:
   espp/dns_server: '*'
   # achimpieters/esp32-dht: ^1.0.2
   esp-idf-lib/dht: '*'
-  jef-sure/hd44780: ^0.1.2
+  # jef-sure/hd44780: ^0.1.2
   espressif/esp_websocket_client: ^1.8.0
+  espressif/mdns: '*'
