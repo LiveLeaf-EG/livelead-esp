@@ -72,17 +72,17 @@ void write_watering_log(int* ptr_delay)
     fclose(file);
 }
 
-void start_watering(int* delay)
+void start_watering(void *pvParameters)
 {
     led_red_toggle();
 
     gpio_set_level(RELAY_GPIO_PIN, RELAY_ON);
     printf("RELAY ON!\n");
 
-    if(delay == NULL){
+    if(pvParameters == NULL){
         vTaskDelay(pdMS_TO_TICKS(3000));
     }else{
-        vTaskDelay(pdMS_TO_TICKS(*delay));
+        vTaskDelay(pdMS_TO_TICKS(*(int* )pvParameters));
     }
     
     gpio_set_level(RELAY_GPIO_PIN, RELAY_OFF);
@@ -90,5 +90,7 @@ void start_watering(int* delay)
     
     led_red_toggle();
 
-    write_watering_log(delay);
+    write_watering_log((int* )pvParameters);
+
+    if (pvParameters) vTaskDelete(NULL);
 }
