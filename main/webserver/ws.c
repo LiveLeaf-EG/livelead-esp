@@ -154,7 +154,6 @@ static void send_device_response(const char *req_id, const char *status)
     char *json_str = cJSON_PrintUnformatted(root);
     if (json_str != NULL) {
         char payload[256];
-        // تغليف الرد في شكل Socket.IO Event
         snprintf(payload, sizeof(payload), "42[\"device_response\", %s]", json_str);
         
         esp_websocket_client_send_text(ws_client, payload, strlen(payload), portMAX_DELAY);
