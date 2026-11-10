@@ -87,8 +87,23 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                         }
                         if (cJSON_IsString(action)) {
                             esp_err_t exec_status = ESP_OK; // متغير لتتبع حالة نجاح الأمر
+                            cJSON *response_data = NULL;    // متغير لحمل البيانات الإضافية في الرد
 
                             if (strcmp(action->valuestring, "push_sensor_val") == 0){
+                                // Get metrics and build JSON for the response
+                                Metrics_t data = get_metrics();
+                                response_data = cJSON_CreateObject();
+                                if (response_data != NULL) {
+                                    cJSON_AddNumberToObject(response_data, "temp",  (double)data.temp);
+                                    cJSON_AddNumberToObject(response_data, "humi",  (double)data.humidity);
+                                    cJSON_AddNumberToObject(response_data, "lamp",  (double)data.ldr);
+                                    cJSON_AddNumberToObject(response_data, "soil",  (double)data.soil);
+                                    cJSON_AddNumberToObject(response_data, "tank",  (double)data.tank);
+                                } else {
+                                    exec_status = ESP_FAIL;
+                                }
+                                
+                                // Call the original function to also push to the general stream (optional)
                                 push_sensor_data();
                             }
                             else if (strcmp(action->valuestring, "push_sensor_log") == 0){
@@ -101,7 +116,12 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                                 cJSON *event_duration = cJSON_GetObjectItem(event_data_obj, "duration");
                                 if (cJSON_IsNumber(event_duration)) {
                                     int duration = (int)event_duration->valuedouble * 1000;
-                                    start_watering(&duration);
+                                    xTaskCreate( start_watering,
+                                        "Start Watering",
+                                        2048,
+                                        (void *)(int)&duration,
+                                        3,
+                                        NULL );
                                 } else {
                                     exec_status = ESP_FAIL;
                                 }
@@ -113,13 +133,16 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                                 exec_status = ESP_FAIL; // أمر غير معروف
                             }
 
-                            // --- الجديد: إرسال الرد للسيرفر إذا كان الـ req_id موجود ---
+                            // --- إرسال الرد للسيرفر شامل البيانات (إن وجدت) ---
                             if (req_id != NULL) {
                                 if (exec_status == ESP_OK) {
-                                    send_device_response(req_id, "success");
+                                    send_device_response(req_id, "success", response_data);
                                 } else {
-                                    send_device_response(req_id, "failed");
+                                    send_device_response(req_id, "failed", response_data);
                                 }
+                            } else if (response_data != NULL) {
+                                // If there was no req_id, we need to manually free the unattached JSON
+                                cJSON_Delete(response_data); 
                             }
                             // -------------------------------------------------------------
                         }
@@ -139,21 +162,31 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
     }
 }
 
-static void send_device_response(const char *req_id, const char *status)
+static void send_device_response(const char *req_id, const char *status, cJSON *extra_data)
 {
+    // Clean up extra_data if we can't send
     if (!esp_websocket_client_is_connected(ws_client) || req_id == NULL) {
+        if (extra_data) cJSON_Delete(extra_data);
         return;
     }
 
     cJSON *root = cJSON_CreateObject();
-    if (root == NULL) return;
+    if (root == NULL) {
+        if (extra_data) cJSON_Delete(extra_data);
+        return;
+    }
 
     cJSON_AddStringToObject(root, "req_id", req_id);
     cJSON_AddStringToObject(root, "status", status);
+    
+    // If extra data was passed, attach it to the response under "data"
+    if (extra_data != NULL) {
+        cJSON_AddItemToObject(root, "data", extra_data);
+    }
 
     char *json_str = cJSON_PrintUnformatted(root);
     if (json_str != NULL) {
-        char payload[256];
+        char payload[512]; // Increased size to handle the extra data safely
         snprintf(payload, sizeof(payload), "42[\"device_response\", %s]", json_str);
         
         esp_websocket_client_send_text(ws_client, payload, strlen(payload), portMAX_DELAY);
@@ -161,7 +194,7 @@ static void send_device_response(const char *req_id, const char *status)
         
         cJSON_free(json_str);
     }
-    cJSON_Delete(root);
+    cJSON_Delete(root); // This safely deletes extra_data as well
 }
 
 // ---------------------------------------------------------
@@ -234,67 +267,59 @@ esp_err_t push_file_logs_raw(const char *filepath)
         return ESP_ERR_INVALID_STATE;
     }
 
-    FILE *f = fopen(filepath, "rb");
+    FILE *f = fopen(filepath, "r"); // Open in text mode
     if (f == NULL) {
         ESP_LOGE(TAG, "Failed to open log file: %s", filepath);
         return ESP_ERR_NOT_FOUND;
     }
 
-    // Keep the buffer off the task stack
-    uint8_t *buffer = malloc(CHUNK_SIZE);
+    // Allocate buffer (CHUNK_SIZE + 1 for null terminator)
+    char *buffer = malloc(CHUNK_SIZE + 1);
     if (buffer == NULL) {
         fclose(f);
         return ESP_ERR_NO_MEM;
     }
 
-    esp_err_t result = ESP_OK;
-    size_t total_sent = 0;
-    bool message_open = false;     // true once the first fragment has gone out
     size_t n;
-
     ESP_LOGI(TAG, "Starting file transfer: %s", filepath);
 
     while ((n = fread(buffer, 1, CHUNK_SIZE, f)) > 0) {
-        int ret;
+        buffer[n] = '\0'; // Safely null-terminate the chunk
 
-        if (!message_open) {
-            ret = esp_websocket_client_send_bin_partial(ws_client, (const char *)buffer,
-                                                        n, WS_SEND_TIMEOUT);
-        } else {
-            ret = esp_websocket_client_send_cont_msg(ws_client, (const char *)buffer,
-                                                     n, WS_SEND_TIMEOUT);
+        // 1. Create a JSON object for the chunk
+        cJSON *root = cJSON_CreateObject();
+        cJSON_AddStringToObject(root, "filename", filepath);
+        cJSON_AddStringToObject(root, "chunk", buffer);
+
+        // 2. Print JSON to string
+        char *json_str = cJSON_PrintUnformatted(root);
+        if (json_str != NULL) {
+            // 3. Format exactly how Socket.IO expects: 42["event_name", {data}]
+            size_t payload_size = strlen(json_str) + 64; 
+            char *payload = malloc(payload_size);
+            if (payload) {
+                snprintf(payload, payload_size, "42[\"log_chunk\", %s]", json_str);
+                esp_websocket_client_send_text(ws_client, payload, strlen(payload), WS_SEND_TIMEOUT);
+                free(payload);
+            }
+            cJSON_free(json_str);
         }
-
-        if (ret < 0 || (size_t)ret != n) {
-            ESP_LOGE(TAG, "Send failed at offset %u (ret=%d)", (unsigned)total_sent, ret);
-            result = ESP_FAIL;
-            break;
-        }
-
-        message_open = true;
-        total_sent += n;
+        cJSON_Delete(root);
+        
+        // Give the network stack a tiny moment to process and avoid flooding
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
 
-    if (ferror(f)) {
-        ESP_LOGE(TAG, "File read error");
-        result = ESP_FAIL;
-    }
-
-    // Always terminate an open fragmented message, even after an error,
-    // otherwise the next message you send will be treated as a continuation.
-    if (message_open) {
-        if (esp_websocket_client_send_fin(ws_client, WS_SEND_TIMEOUT) < 0) {
-            ESP_LOGE(TAG, "Failed to send FIN");
-            result = ESP_FAIL;
-        }
-    }
-
-    free(buffer);
     fclose(f);
+    free(buffer);
 
-    ESP_LOGI(TAG, "Finished transfer. Sent %u bytes (%s)",
-             (unsigned)total_sent, result == ESP_OK ? "ok" : "with errors");
-    return result;
+    // Tell the server the file transfer is complete
+    char fin_payload[256];
+    snprintf(fin_payload, sizeof(fin_payload), "42[\"log_done\", {\"filename\": \"%s\"}]", filepath);
+    esp_websocket_client_send_text(ws_client, fin_payload, strlen(fin_payload), WS_SEND_TIMEOUT);
+
+    ESP_LOGI(TAG, "Finished transfer.");
+    return ESP_OK;
 }
 
 esp_err_t handle_plant_set_info_ws(cJSON *root) {
@@ -317,7 +342,7 @@ esp_err_t handle_plant_set_info_ws(cJSON *root) {
     cJSON *l_temp_input   = cJSON_GetObjectItem(root, "l_temp");
     cJSON *h_humi_input   = cJSON_GetObjectItem(root, "h_humi");
     cJSON *l_humi_input   = cJSON_GetObjectItem(root, "l_humi");
-    cJSON *interval_input = cJSON_GetObjectItem(root, "interval");
+    cJSON *interval_input = cJSON_GetObjectItem(root, "interval"); // in hours
 
     // Write to NVS
     if (cJSON_IsNumber(h_soil_input))   store_nvs_int(nvs_handle, "h_soil",   (int32_t)h_soil_input->valuedouble);
@@ -327,9 +352,9 @@ esp_err_t handle_plant_set_info_ws(cJSON *root) {
     if (cJSON_IsNumber(h_humi_input))   store_nvs_int(nvs_handle, "h_humi",   (int32_t)h_humi_input->valuedouble);
     if (cJSON_IsNumber(l_humi_input))   store_nvs_int(nvs_handle, "l_humi",   (int32_t)l_humi_input->valuedouble);
     if (cJSON_IsNumber(interval_input)) store_nvs_int(nvs_handle, "interval", (int32_t)interval_input->valuedouble);
+    // interval in hours
 
     close_nvs(nvs_handle);
-    cJSON_Delete(root);
 
     ESP_LOGI(TAG, "Plant settings successfully updated via WebSocket");
     return ESP_OK;
