@@ -180,7 +180,7 @@ void statues_updater(void *pvParameters){
     vTaskDelay(pdMS_TO_TICKS(5000));
     while (1) {
         write_metrics_logs();
-        vTaskDelay(pdMS_TO_TICKS(3600 * 1000));
+        vTaskDelay(pdMS_TO_TICKS(3600 * 1000)); // TODO get interval value from NVS
     }
 }
 
@@ -188,7 +188,7 @@ esp_err_t start_app(){
     relay_init();
     // start_watering();
 
-    hd44780_t *lcd = lcd_drv_init();
+    hd44780_t *lcd = lcd_drv_init(); // dead code
     init_buzzer();
     play_startup();
     

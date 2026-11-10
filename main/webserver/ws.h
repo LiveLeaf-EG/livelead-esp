@@ -4,6 +4,7 @@
 #include "esp_err.h"
 #include "cJSON.h"
 
+static void send_device_response(const char *req_id, const char *status);
 esp_err_t handle_plant_set_info_ws(cJSON *root);
 esp_err_t push_file_logs_raw(const char *filepath);
 void push_sensor_data(void);

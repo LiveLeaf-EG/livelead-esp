@@ -1,8 +1,8 @@
 # LiveLeaf: Automatic Irrigation IoT Device
 
-Firmware for **LiveLeaf**, an ESP32-based smart plant-care device. It measures air temperature, humidity, ambient light, soil moisture and water-tank level, shows the state on a 16x2 LCD, exposes the readings over a small HTTP/JSON API on the local network, and keeps a **Socket.IO (WebSocket) connection to a backend server** for remote reads and commands, so that the mobile app, backend and AI services can build on top of it. A relay-driven water pump is part of the hardware design.
+Firmware for **LiveLeaf**, an ESP32-based smart plant-care device. It measures air temperature, humidity, ambient light, soil moisture and water-tank level, waters the plant through a relay-driven pump (an hourly automatic rule, or on command), and logs readings and watering events to CSV files in flash. It exposes an HTTP/JSON API on the local network and keeps a **Socket.IO (WebSocket) connection to a backend server** for remote reads and commands, so that the mobile app, backend and AI services can build on top of it.
 
-> **Project stage: prototype / showcase, not production.** Several parts are under construction (for example, the pump command arrives over the server link but does not drive the relay yet).
+> **Project stage: prototype / showcase, not production.** Several parts are under construction. For example, the LCD is disabled in the code, the saved plant thresholds are not used yet, and the HTTP pump route is mis-wired. The pump, relay polarity and tank direction **must be verified on real hardware** before trusting them ([§16](#16-known-issues-and-technical-debt)).
 >
 > **How to read this document.** It describes what the code in the latest snapshot does **today** (see [§18](#18-revision-history) for what changed). Everything else is marked:
 > ✅ implemented · 🟡 present but not wired · 🚧 under construction (planned, not in the code yet) · ➖ out of scope for the prototype · 💡 proposal (needs team agreement)
@@ -46,25 +46,29 @@ Firmware for **LiveLeaf**, an ESP32-based smart plant-care device. It measures a
 | Capability | Status | Notes |
 |---|---|---|
 | Read temperature and humidity (DHT11) | ✅ | On demand, `dht11_read()` |
-| Read light, soil moisture, tank level (ADC1) | ✅ | Raw 12-bit values, on demand |
-| 16x2 LCD status UI | ✅ | Rotates through 5 metrics every 3 s |
-| Buzzer startup beeps | ✅ | 2 beeps at boot |
-| First-time Wi-Fi setup via SoftAP and web page | ✅ | SSID `LiveLeaf Setup` |
-| Station (STA) mode with credentials from NVS | ✅ | Up to 5 retries, then falls back to the SoftAP (new, **not verified on hardware**, see [§6.3](#63-sta-connection-behavior)) |
-| Web dashboard (`GET /`) | ✅ | Served from FATFS, polls `/data` every 3 s. Now also contains the Wi-Fi and token forms |
-| REST endpoint `GET /data` | ✅ | JSON, CORS `*` |
-| REST endpoint `POST /setup/wifi` | ✅ | Needs reboot to apply; see [known issues](#16-known-issues-and-technical-debt) |
-| Token + backend IP provisioning (`POST /setup/token`) | ✅ | Saves `token` and `ip` in NVS. Used on the next Wi-Fi connect ([§8.5](#85-post-setuptoken)) |
-| Server link: Socket.IO v4 over WebSocket (`ws.c`) | ✅ | Connects to `ws://<ip>:5000`, answers pings, handles `device_command`, emits `sensor_data` ([§8.6](#86-socketio-server-link-websocket)) |
-| Telemetry push to the server | 🟡 | Only **on request** (`push_sensor_val` command). No periodic push |
-| Pump relay driver (`relay_init`, `start_watering`) | 🟡 | Code exists but is **never called** yet |
-| **Automatic irrigation logic** | 🚧 | No control loop yet |
-| Remote pump control | 🟡 | The `pump_on` command is received and **only logged**; the relay is not driven. No HTTP route |
+| Read light, soil moisture, tank level (ADC1) | ✅ | Raw 12-bit values. `GET /data` now returns soil and tank as **calibrated percentages** ([§7](#7-sensor-data-pipeline)) |
+| Soil and tank calibration | ✅ | `GET /calibrate/soil` and `GET /calibrate/tank` store the current raw reading in NVS ([§8.7](#87-calibration-endpoints)) |
+| 16x2 LCD status UI | 🟡 | **Disabled in the code.** The `hd44780` dependency is removed and every LCD function is a stub that logs to the serial port (tag `NO-LCD`) |
+| Buzzer | ✅ | 2 startup beeps and a 2-beep low-tank alarm |
+| First-time Wi-Fi setup via SoftAP and web page | ✅ | SSID `LiveLeaf Setup`. In setup mode the sensors, relay and calibration are **not initialised** ([§5.1](#51-boot-sequence-mainmainc)) |
+| Station (STA) mode with credentials from NVS | ✅ | Up to 5 retries, then falls back to the SoftAP (**not verified on hardware**, see [§6.3](#63-sta-connection-behavior)) |
+| mDNS | ✅ | `liveleaf.local`, service `_http._tcp` on port 80 |
+| Time (SNTP) | ✅ | `pool.ntp.org`, hard-coded Cairo time zone. Used for CSV timestamps only |
+| Web dashboard (`GET /`) | ✅ | Served from FATFS, polls `/data` every 3 s. Contains the Wi-Fi, token and calibration forms |
+| `GET /data` | ✅ | JSON, CORS `*`. **`soil` and `tank` are now percentages, not raw** |
+| `POST /setup/wifi`, `POST /setup/token` | ✅ | Need a reboot to apply; see [known issues](#16-known-issues-and-technical-debt) |
+| Server link: Socket.IO v4 over WebSocket (`ws.c`) | ✅ | `ws://<ip>:5000`. Commands: `push_sensor_val`, `push_sensor_log`, `push_watering_log`, `start_watering`, `save_plant_data` ([§8.6](#86-socketio-server-link-websocket)) |
+| Telemetry push to the server | 🟡 | Only **on request** (`push_sensor_val`). No periodic push. `soil` and `tank` are **raw** here |
+| CSV logging to flash | ✅ | Hourly metrics and every watering run, in `/data` ([§7.4](#74-csv-logging-to-flash)). Read with `GET /logs/metrics` and `GET /logs/watering` |
+| Log upload over the server link | 🟡 | Sends raw binary frames. A stock Socket.IO server drops them ([§8.6](#86-socketio-server-link-websocket)) |
+| Pump relay driver | ✅ | GPIO26, push-pull, **active-high in the code** (check your relay module) |
+| Automatic irrigation | 🟡 | A hard-coded hourly rule inside the logging function ([§7.5](#75-automatic-irrigation-and-alarm-rule)) |
+| Remote pump control over the server link | 🟡 | `start_watering` works but has no limits and no acknowledgement |
+| HTTP pump route (`GET /action/watering`) | 🟡 | **Mis-wired**: returns the HTML page and does not water |
+| Plant settings (`POST /action/plant/info/pull`, WS `save_plant_data`) | 🟡 | Stored in NVS, never used. The WebSocket version has a double-free bug |
 | Authentication / TLS on the local API | ➖ | Plain HTTP, open access (acceptable for the prototype) |
-| OTA updates | 🟡 | Partitions reserved (`ota_0`, `ota_1`), no OTA code |
-| Low-water alert LED | 🟡 | Logic is commented out in `water_level.c` |
-| Time source (SNTP/RTC) and device ID in messages | 🚧 | Readings carry no timestamp or ID; the token is the only identity |
-
+| OTA updates | ➖ | The partition table now has a single 2 MB `factory` app and no OTA slots |
+| Device ID and firmware version in messages | 🚧 | The token is the only identity |
 ---
 
 ## 2. System architecture
@@ -81,20 +85,21 @@ flowchart LR
     end
 
     subgraph FW["ESP32 firmware (ESP-IDF)"]
-        SENS["Sensor drivers<br/>main/sensors"]
-        STATUS["Status task<br/>LCD pages every 3 s"]
-        WSC["Socket.IO client - ws.c<br/>telemetry on request, commands in"]
-        WEB["HTTP server :80<br/>GET / , GET /data , POST /setup/wifi , POST /setup/token"]
-        NVS[("NVS<br/>ssid, pwd, wifi_setup, token, ip")]
-        FAT[("FATFS /static<br/>setup.html, dashboard.html")]
-        WIFI["Wi-Fi<br/>SoftAP setup or STA normal"]
+        SENS["Sensor drivers + get_metrics()<br/>main/sensors, main/app"]
+        LOGT["Logging task<br/>hourly CSV, low-tank alarm, auto-watering"]
+        WSC["Socket.IO client - ws.c<br/>telemetry + commands"]
+        WEB["HTTP server :80<br/>10 routes"]
+        NVS[("NVS<br/>wifi, token, ip, calibration, plant settings")]
+        FAT[("FATFS /static read-only<br/>setup.html, dashboard.html")]
+        LOGFS[("FATFS /data read-write<br/>log_metrics.csv, log_watering.csv")]
+        WIFI["Wi-Fi: SoftAP setup or STA<br/>+ mDNS + SNTP"]
     end
 
     subgraph OUT["Local outputs"]
-        LCD["LCD 16x2"]
         BUZ["Buzzer GPIO13"]
         LED["LEDs GPIO2 / 14 / 27"]
-        RELAY["Relay GPIO26"] -.->|"not wired into app yet"| PUMP["Water pump"]
+        LCD["LCD 16x2 (disabled in code)"]
+        RELAY["Relay GPIO26"] --> PUMP["Water pump"]
     end
 
     CLIENT["Mobile app / browser"] <-->|"HTTP over Wi-Fi LAN"| WEB
@@ -104,31 +109,40 @@ flowchart LR
     LDR --> SENS
     SOIL --> SENS
     TANK --> SENS
-    SENS --> STATUS --> LCD
     SENS --> WEB
     SENS --> WSC
+    SENS --> LOGT
+    LOGT --> LOGFS
+    LOGT --> RELAY
+    LOGT --> BUZ
+    LOGT --> LED
+    WSC -->|"start_watering"| RELAY
+    WEB --> LOGFS
     WEB <--> NVS
     NVS --> WSC
+    NVS --> SENS
     WEB --> FAT
     NVS --> WIFI
     WIFI --- WEB
+    SENS -.->|"stub: serial log only"| LCD
 ```
 
 Key architectural facts for other teams:
 
-- The device is **both** a local HTTP server (clients on the same Wi-Fi network request data) **and** a Socket.IO client that connects out to the backend. Over that link the server asks for data and the device answers; nothing is pushed on a timer.
-- Sensors are read **on demand** (each `GET /data` and each `push_sensor_val` command triggers fresh reads, and the LCD task reads its own). Nothing is buffered, logged or timestamped on the device.
-- All state that must survive a reboot is five NVS keys (Wi-Fi credentials, a setup flag, and the backend `token` and `ip`).
+- The device is **both** a local HTTP server (clients on the same Wi-Fi network) **and** a Socket.IO client that connects out to the backend. Over that link the server asks for data and commands, and the device answers. Nothing is pushed on a timer.
+- Sensors are read **on demand** (each `GET /data` and each `push_sensor_val` triggers fresh reads) and **once an hour** by the logging task, which writes a timestamped CSV row to flash.
+- The logging task also runs the **automatic irrigation rule** and the low-tank alarm ([§7.5](#75-automatic-irrigation-and-alarm-rule)).
+- State that survives a reboot lives in NVS (Wi-Fi credentials, setup flag, backend `token` and `ip`, soil and tank calibration, plant settings) and in the CSV files on the `/data` partition.
 
 ### 2.2 End-to-end picture (prototype)
 
 The device keeps a **Socket.IO (WebSocket) connection to the backend server**:
 
 - The **token** and the **backend IP** are given to the device through `POST /setup/token` and stored in NVS. The connection is opened after Wi-Fi associates ([§8.6](#86-socketio-server-link-websocket)).
-- The **server pulls** by sending `device_command` events (for example `push_sensor_val`) and the **device pushes** the answer as a `sensor_data` event. In the code, "interrupt" means these server-initiated commands (log prefix `INTERRUPT:`), not hardware GPIO interrupts.
+- The **server pulls** by sending `device_command` events (`push_sensor_val`, `start_watering`, ...) and the **device pushes** the answer, for example a `sensor_data` event. Snapshot 2 called these commands "interrupts" in its log text. They are server-initiated commands, not hardware GPIO interrupts.
 - The mobile app provisions the device over the local HTTP API and shows data coming from the backend. How the app talks to the backend is outside this firmware repository.
 
-The full message protocol is in [§8.6](#86-socketio-server-link-websocket). The pump command is not wired to the relay yet, and telemetry is sent only when requested.
+The full message protocol is in [§8.6](#86-socketio-server-link-websocket). The server can start the pump, request the CSV logs and push plant settings. Telemetry is still sent only when requested.
 
 ```mermaid
 flowchart LR
@@ -154,12 +168,12 @@ Target chip: **ESP32** (`IDF_TARGET=esp32`). The repo's VS Code config reference
 | Light level | LDR in a voltage divider | **34** | ADC1 channel 6, input-only pin |
 | Water tank level | Analog water-level sensor | **35** | ADC1 channel 7, input-only pin |
 | Soil moisture | Analog soil sensor | **32** | ADC1 channel 4 |
-| Pump relay | Relay module, **active-low** | **26** | Open-drain output; `0` = relay ON, `1` (released) = OFF |
-| Buzzer | Buzzer driven by a plain GPIO level | **13** | `1` = sounding (use an *active* buzzer) |
-| Red LED | LED | **14** | Toggled while watering (`start_watering()`) |
-| Yellow LED | LED | **27** | Reserved for a low-water alert (logic commented out) |
+| Pump relay | Relay module | **26** | **Push-pull output, active-high in the code**: `1` = pump ON, `0` = OFF (`RELAY_ON 1`, `RELAY_OFF 0`). A source comment still says "active low" ([§16](#16-known-issues-and-technical-debt)) |
+| Buzzer | Buzzer driven by a plain GPIO level | **13** | `1` = sounding (use an *active* buzzer). Startup: 2 beeps. Alarm: 1 s on, 1 s off, 1 s on |
+| Red LED | LED | **14** | On while the pump runs (toggled by `start_watering()`) |
+| Yellow LED | LED | **27** | Low-tank alert: on when raw tank < 1228, evaluated once an hour |
 | Onboard LED | LED | **2** | Configured as output, never driven |
-| LCD 16x2 (HD44780), 4-bit mode | HD44780-compatible | **19, 18, 17, 16, 23, 22** | Passed in this order to `lcd_bus_gpio4_create(...)` in `devices/lcd.c`. The mapping of these six GPIOs to RS / E / D4-D7 is defined by the `jef-sure/hd44780` component, so **check its header before wiring** |
+| LCD 16x2 (HD44780), 4-bit mode | HD44780-compatible | **19, 18, 17, 16, 23, 22** (free now) | **Disabled in the code.** These were the six GPIOs passed to `lcd_bus_gpio4_create(...)`; that call is now commented out in `devices/lcd.c`. To re-enable the LCD, restore the `jef-sure/hd44780` dependency (`idf_component.yml`, `CMakeLists.txt`) and uncomment the code. Check the component header for the RS / E / D4-D7 mapping before wiring |
 
 **Analog front end**
 
@@ -167,7 +181,7 @@ Target chip: **ESP32** (`IDF_TARGET=esp32`). The repo's VS Code config reference
 - Channels are configured with `ADC_ATTEN_DB_12` and the default bit width (12-bit). Raw values run from **0 to 4095** and usable input is up to roughly 3.1 V.
 - No ADC calibration (`esp_adc_cali`) is applied. Values are uncalibrated and slightly non-linear.
 
-**Relay wiring note (from source comments).** The relay input is driven in open-drain mode with the internal pull-up disabled. The relay module must provide its own pull-up (to 5 V) so that "released" means OFF. Do not enable the ESP32 internal pull-up on this pin.
+**Relay wiring note.** `relay_init()` now drives GPIO26 as a normal push-pull output and **presets it to 0 before enabling the output**. In the code `0` = OFF and `1` = ON (active-high), but the comment next to the constants still says "active low". Most cheap relay modules are **active-low** (input low = relay ON). With such a module the pump would run from boot and stop only while the pin is high. **Check the polarity of your relay module on the bench, without the pump connected, before first use.**
 
 **Pin-conflict warnings to check on your board**
 
@@ -189,11 +203,12 @@ liveleaf/
     ├── main.c                  # app_main(): boot sequence
     ├── CMakeLists.txt          # Sources, REQUIRES, FATFS image creation
     ├── idf_component.yml       # Managed dependencies
-    ├── app/main_app.[ch]       # start_app(), status task, Metrics_t
+    ├── app/main_app.[ch]       # start_app(), logging task, auto-watering rule, Metrics_t
     ├── sensors/                # adc.c, dht11.c, ldr.c, soil_sensor.c, water_level.c
-    ├── devices/                # lcd.c, buzzer.c, led.c, water_pump.c
-    ├── fs/                     # fatfs_driver.c (read-only /static), nvs_driver.c
-    ├── wifi/                   # driver.c (netif/events/DHCP), ap.c (SoftAP), sta.c (station)
+    ├── devices/                # lcd.c (stubbed), buzzer.c, led.c, water_pump.c
+    ├── fs/                     # fatfs_driver.c (read-only /static + read-write /data), nvs_driver.c
+    ├── wifi/                   # driver.c (netif/events/DHCP), ap.c (SoftAP), sta.c (station + mDNS),
+    │                           # ntp.c (SNTP and time zone)
     ├── webserver/              # app.c (server + helpers), controller.c (handlers),
     │                           # routes.h (URI table), controler.h (handler decls),
     │                           # ws.c (Socket.IO / WebSocket client to the backend)
@@ -209,23 +224,22 @@ liveleaf/
 | Language / framework | C, ESP-IDF **6.1.0** (pinned in `dependencies.lock`), FreeRTOS |
 | Build | CMake ≥ 3.22, `idf.py` |
 | Target / flash | `esp32`, **4 MB** flash layout |
-| Managed components | `espressif/cjson` 1.7.19~2, `esp-idf-lib/dht` 1.2.0, `jef-sure/hd44780` 0.1.2, `espressif/esp_websocket_client` 1.8.0 |
+| Managed components | `espressif/cjson` 1.7.19~2, `esp-idf-lib/dht` 1.2.0, `espressif/esp_websocket_client` 1.8.0, `espressif/mdns` 1.14.0. (`jef-sure/hd44780` is commented out) |
 | Declared but unused | `espp/dns_server` 1.3.10 (captive portal not wired), `vgerwen/lcd1602` 1.1.0 |
-| Min IDF in manifest | `>=4.1.0`, but `hd44780` needs `>=5.3`, so treat **5.3+ as the floor** and use 6.1 as the reference |
+| IDF version | The manifest says `>=4.1.0`, but the project is pinned and built with **6.1.0**. Use 6.1 |
 
 **Flash partition table** (`partitions.csv`)
 
 | Name | Type / subtype | Offset | Size | Purpose |
 |---|---|---|---|---|
 | `nvs` | data / nvs | 0xA000 | 12 KB | Wi-Fi credentials, setup flag, backend token and IP |
-| `otadata` | data / ota | 0xD000 | 8 KB | OTA state (OTA unused today) |
+| `otadata` | data / ota | 0xD000 | 8 KB | OTA state (unused: there are no OTA app slots now) |
 | `phy_init` | data / phy | 0xF000 | 4 KB | RF calibration data |
-| `ota_0` | app / ota_0 | 0x10000 | 1 MB | Firmware slot |
-| `ota_1` | app / ota_1 | 0x110000 | 1 MB | Second OTA slot (unused) |
+| `factory` | app / factory | 0x10000 | 2 MB | The firmware (single app slot; `ota_0` and `ota_1` were replaced) |
 | `data_r` | data / fat | 0x210000 | 128 KB | **`/static`**: read-only FATFS with the HTML pages |
-| `data_rw` | data / fat | 0x230000 | 0x1D0000 (about 1.8 MB) | Reserved, unused (the read-write mount is commented out) |
+| `data_rw` | data / fat | 0x230000 | 0x1D0000 (about 1.8 MB) | **`/data`**: read-write FATFS with wear levelling for the CSV logs. Formatted automatically on the first mount |
 
-The table ends exactly at 4 MB, so the board needs **4 MB or more** of flash.
+The table still ends exactly at 4 MB, so the board needs **4 MB or more** of flash. The `ota_1` line is commented out in `partitions.csv`.
 
 ---
 
@@ -235,46 +249,53 @@ The table ends exactly at 4 MB, so the board needs **4 MB or more** of flash.
 
 ```mermaid
 flowchart TD
-    A["app_main"] --> B["storage_setup: mount FATFS read-only at /static"]
+    A["app_main"] --> B["storage_setup: mount /static read-only and /data read-write"]
     B --> C["nvs_init"]
     C --> D["open NVS namespace nvs"]
     D -->|"handle == 0"| X["abort"]
     D --> E["read wifi_setup flag (default 0)"]
-    E --> F["start_app: LCD, buzzer, LEDs, ADC, status task"]
-    F --> G{"wifi_setup == 1 ?"}
-    G -->|"no"| H["start_setup_server: SoftAP 192.168.1.1"]
+    E --> G{"wifi_setup == 1 ?"}
+    G -->|"no: setup mode"| H["start_setup_server: SoftAP 192.168.1.1"]
     G -->|"yes"| I["wifi_sta_connect: blocks until IP or retries exhausted"]
-    H --> J["webserver_register: HTTP server on port 80"]
-    I --> J
-    J --> K["close NVS handle, app_main returns"]
+    I --> F["start_app: relay, buzzer, LEDs, ADC, logging task"]
+    H --> M["start_mdns: liveleaf.local"]
+    F --> M
+    M --> J["webserver_register: HTTP server, 10 routes"]
+    J --> T["print_time: SNTP sync, waits up to about 30 s"]
+    T --> K["close NVS handle, app_main returns"]
 ```
 
 Notes:
 
-- `storage_setup()` and `nvs_init()` use `ESP_ERROR_CHECK`, so a missing `data_r` partition causes an **abort and reboot loop**.
-- `start_app()` runs *before* Wi-Fi comes up. That is why the LCD shows boot progress first and the IP address later.
+- **`start_app()` runs only in the STA branch**, after `wifi_sta_connect()` (even if the connection failed). In a **setup-mode boot** it is never called, so the **ADC, relay, LEDs, buzzer and the logging task are not initialised**. In that mode `GET /data` returns `-1` for lamp, soil and tank, the calibration routes return `500`, and watering does nothing. Provision Wi-Fi, reboot, then use the sensors. (After a STA failure, the SoftAP fallback happens *and* `start_app()` still runs.)
+- `storage_setup()` mounts `/static` (read-only) and `/data` (read-write, `format_if_mount_failed = true`). Both use `ESP_ERROR_CHECK` in `main.c`, so a missing partition causes an **abort and reboot loop**.
 - `wifi_sta_connect()` **blocks `app_main`**. The HTTP server is not started until the connection attempt finishes (success or 5 failed retries).
-- Every `lcd_print_log()` call now **blocks for 2 s**. `start_app()` prints 4 log lines, so Wi-Fi starts roughly **8 s plus the 1.5 s of beeps** after power-up.
-- The server link is **not** started from `app_main`. It starts from the Wi-Fi event handler: on `WIFI_EVENT_STA_CONNECTED` it calls `app_websocket_start()`, which reads `ip` and `token` from NVS and opens the Socket.IO connection (skipped silently if `ip` is missing).
+- `start_mdns()` uses `ESP_ERROR_CHECK`, so an mDNS failure aborts the boot. It runs in both modes (not verified in SoftAP mode).
+- `print_time()` runs **after** the HTTP server starts and blocks `app_main` for up to about 30 s (15 tries of 2 s) when there is no internet. It then sets the Cairo time zone ([§7.4](#74-csv-logging-to-flash)).
+- The server link starts from the Wi-Fi event handler: on `WIFI_EVENT_STA_CONNECTED` it calls `app_websocket_start()`, which reads `ip` and `token` from NVS and opens the Socket.IO connection (skipped silently if `ip` is missing).
 - `app_main` returns at the end. Everything afterwards runs in FreeRTOS tasks.
 
 ### 5.2 Runtime tasks
 
 | Task | Created by | Priority | Stack | Responsibility |
 |---|---|---|---|---|
-| `Sensor Thread Read` (`statues_updater`) | `start_app()` | 3 | 2048 B | Cycles the LCD: Wi-Fi/IP line, then TEMP, HUMI, LAMP, SOIL, TANK (3 s each, so a **15 s** full cycle) |
-| `httpd` | `httpd_start()` (default config) | ESP-IDF default | default | Serves HTTP on port 80 |
-| WebSocket client task | `esp_websocket_client_start()` | library default | library default | Runs the Socket.IO connection. `device_command` events are handled in its event callback, not in the HTTP task |
-| Wi-Fi / lwIP / event loop | ESP-IDF | n/a | n/a | Network stack |
+| `Sensor Thread Read` (`statues_updater`) | `start_app()` (STA boot only) | 3 | 2048 B | Waits 5 s, prints the 5 metrics once to the serial log, waits 5 s, then loops forever: `write_metrics_logs()` and sleep for **1 hour** |
+| `httpd` | `httpd_start()` | ESP-IDF default | default | Serves HTTP on port 80 (up to 10 URI handlers) |
+| WebSocket client task | `esp_websocket_client_start()` | library default | library default | Runs the Socket.IO connection. `device_command` events, including `start_watering`, run in its event callback, **not** in the HTTP task |
+| Wi-Fi / lwIP / SNTP / mDNS / event loop | ESP-IDF | n/a | n/a | Network stack |
 
-The per-sensor `*_start_thread()` functions are **no-op stubs**: the periodic logging loops are commented out. There is no background sampling.
+> ⚠️ The logging task now does file I/O (`fopen`, `fprintf`, FATFS), `strftime`, a 3 s alarm and the pump run. A **2048-byte stack is very likely too small** for that. If the device resets about 10 s after boot or at the hourly tick, raise the stack in `start_app()` (4096 or more).
+
+The per-sensor `*_start_thread()` functions are **no-op stubs**. There is no other background sampling.
 
 ### 5.3 Startup indications
 
-1. LCD splash: `<?> LiveLeaf` / `~ Loading ...`
-2. Two beeps from the buzzer (about 1.5 s total, blocking)
-3. LCD log line steps, **2 s each** (blocking): `Starting`, `webserver start`, `LED Config`, `sensors init`
-4. Status task prints `Ready!` (2 s), waits 5 s, then starts the 15 s metric cycle
+The LCD is disabled, so everything is on the serial log (`idf.py monitor`):
+
+1. `NO-LCD` lines from the LCD stubs: `Starting`, `webserver start`, `LED Config`, `sensors init`, `Ready!`.
+2. Two beeps from the buzzer (about 1.5 s, blocking), played in `start_app()`.
+3. About 5 s after `Ready!`: one line per metric (`TEMP 24.0C K`, `HUMI ...`, `LAMP ...`, `SOIL ...`, `TANK ...`, tag `NO-LCD`). A trailing `K` means "OK", `!` means out of range or a read error.
+4. About 5 s later: the first CSV row (`Log saved!`, tag `MAIN APP`). After that, one row per hour.
 
 ---
 
@@ -288,7 +309,7 @@ The device has two modes, selected once at boot by the NVS flag `wifi_setup`.
 | Network | Device creates AP `LiveLeaf Setup` | Device joins your router |
 | Credentials | SSID `LiveLeaf Setup`, password `liveleaf` | From NVS (`ssid`, `pwd`) |
 | Security | WPA2-PSK, PMF **required** | Accepts WPA/WPA2 or stronger. **Open networks are not supported** |
-| Address | `192.168.1.1/24` (device runs DHCP) | IP from router DHCP, shown on LCD row 2 |
+| Address | `192.168.1.1/24` (device runs DHCP) | IP from router DHCP. Find it with mDNS (`liveleaf.local`) or the router's client list |
 | AP limits | Channel 1, max **2** clients | n/a |
 | `GET /` returns | `setup.html` | `dashboard.html` |
 | Band | 2.4 GHz only (ESP32) | 2.4 GHz only |
@@ -316,7 +337,7 @@ sequenceDiagram
     Note over D: wifi_setup = 1, starts STA
     D->>R: Connect (max 5 retries, then SoftAP fallback)
     R-->>D: Associated, then DHCP lease
-    Note over D: LCD row 2 shows the IP
+    Note over D: mDNS advertises liveleaf.local
     D->>B: Socket.IO connect ws://ip:5000 (on association)
     U->>D: GET http://IP/data
 ```
@@ -325,10 +346,11 @@ Important behaviors:
 
 - **There is no captive portal.** The user must open `http://192.168.1.1/` manually. (`espp/dns_server` is a dependency and a DHCP option-114 snippet exists, but both are commented out or unused.)
 - **There is no automatic reboot** after saving credentials. The client must tell the user to power-cycle or reset the board.
-- `setup.html` has two forms: **Wi-Fi** and **Auth Token + Backend IP** ([§8.5](#85-post-setuptoken)). The dashboard page now contains the same two forms, so a provisioned device can be re-configured from the LAN. The server link only starts when Wi-Fi associates, so **reboot after saving the token too**.
+- `setup.html` and `dashboard.html` carry four forms: **Wi-Fi**, **WebServer and Remote Settings** (token + backend IP, [§8.5](#85-post-setuptoken)), **Soil Moisture Calibration** and **Tank Water Level Calibration**. A provisioned device can therefore be re-configured from the LAN. The server link only starts when Wi-Fi associates, so **reboot after saving the token too**. The two calibration buttons in the web pages are broken ([§16](#16-known-issues-and-technical-debt)); call the routes directly.
+- **In a setup-mode boot the sensors are off** ([§5.1](#51-boot-sequence-mainmainc)). Calibrate only after the device has rebooted into STA mode.
 - **Credentials are not validated.** `wifi_setup=1` is written as soon as the strings are saved.
 - **Fallback to AP mode (new).** After the 5 failed STA retries the event handler calls `wifi_ap_setup()`, which switches the radio to the SoftAP so the user can submit new credentials. `wifi_setup` stays `1`, so after a reboot the device tries STA first again. ⚠️ **Not verified on hardware**: it re-runs `esp_wifi_init()` inside the Wi-Fi event handler ([§16](#16-known-issues-and-technical-debt)). If it does not work, erase NVS ([§14.5](#145-factory-reset--re-provisioning)).
-- The device has **no mDNS**. After joining the router, find its IP on the **LCD** or in the router's DHCP client list.
+- After joining the router the device advertises itself with **mDNS** as `liveleaf.local` (service `_http._tcp`, port 80, [§11.2](#112-finding-the-device)). The LCD no longer shows the IP because it is disabled in the code.
 
 ### 6.2 NVS data model
 
@@ -341,58 +363,129 @@ Namespace: `"nvs"`.
 | `pwd` | string | Wi-Fi password (**stored in plaintext**) |
 | `token` | string | Backend auth token (**plaintext**), written by `POST /setup/token` |
 | `ip` | string | Backend host/IP, written by `POST /setup/token` from the JSON field `url` |
+| `soil` | int32 | Raw ADC reading saved by `GET /calibrate/soil` (the "wet" reference). Default 2048 when missing |
+| `tank` | int32 | Raw ADC reading saved by `GET /calibrate/tank` (the "full" reference). Default 1930 when missing |
+| `h_soil`, `l_soil`, `h_temp`, `l_temp`, `h_humi`, `l_humi`, `interval` | int32 | Plant settings saved by `POST /action/plant/info/pull` or the WS `save_plant_data` command. **Stored but never read** by the firmware |
 
 ### 6.3 STA connection behavior
 
 - Scan method: all channels; minimum auth threshold `WPA_WPA2_PSK`.
 - On `STA_DISCONNECTED` the event handler retries up to **5** times, then sets a fail bit and **calls `wifi_ap_setup()`** (SoftAP fallback).
 - On `STA_CONNECTED` (Wi-Fi association, **before** DHCP gives an IP) it calls `app_websocket_start()`.
-- On `GOT_IP` the retry counter resets. The **same handler also covers later disconnects**: if the router drops the device, it gets 5 fresh retries and then, with the new fallback, **switches to the SoftAP until the next reboot**. A short router outage can therefore leave a provisioned device in setup mode (`<O>`, `192.168.1.1`) and unreachable on the LAN. There is no timer that retries STA again.
+- On `GOT_IP` the retry counter resets. The **same handler also covers later disconnects**: if the router drops the device, it gets 5 fresh retries and then, with the new fallback, **switches to the SoftAP until the next reboot**. A short router outage can therefore leave a provisioned device in setup mode (SoftAP `LiveLeaf Setup`, `192.168.1.1`) and unreachable on the LAN. There is no timer that retries STA again.
 
 ---
 
 ## 7. Sensor data pipeline
 
 ```
-Physical sensor -> GPIO/ADC1 -> raw value (0-4095, or DHT11 float) -> -1 on error
-     -> (a) LCD page (converted to %, OK flag)
-     -> (b) GET /data JSON (raw ADC for lamp/soil/tank; physical units for temp/humi)
-     -> (c) dashboard.html (converts raw to % in the browser)
+Sensor -> GPIO/ADC1 -> raw value (0-4095, or DHT11 float) -> -1 on error
+   -> get_metrics(): adds soil and tank percentages (calibration read from NVS)
+   -> (a) GET /data               soil, tank = percent; lamp = raw
+   -> (b) Socket.IO sensor_data   soil, tank, lamp = raw
+   -> (c) hourly CSV row          soil, tank = percent (fixed formulas); lamp = raw
+   -> (d) hourly rules            raw thresholds: low-tank alarm and auto-watering
 ```
 
 ### 7.1 Signals
 
-| Signal | Sensor | Output of firmware | Error value | Notes |
+| Signal | Sensor | `GET /data` | Socket.IO `sensor_data` | Error value |
 |---|---|---|---|---|
-| `temp` | DHT11 | float, °C | `-1` | DHT11 spec: 0-50 °C, about ±2 °C, 1 °C resolution |
-| `humi` | DHT11 | float, %RH | `-1` | DHT11 spec: 20-90 %RH, about ±5 %RH, 1 % resolution |
-| `lamp` | LDR | int, raw ADC | `-1` | Direction depends on divider wiring (see §7.3) |
-| `soil` | Soil moisture | int, raw ADC | `-1` | Higher raw = drier (as the firmware and dashboard interpret it) |
-| `tank` | Water level | int, raw ADC | `-1` | Direction unresolved (see §7.3) |
+| `temp` | DHT11 | float, °C | same | `-1` |
+| `humi` | DHT11 | float, %RH | same | `-1` |
+| `lamp` | LDR | int, raw ADC | same | `-1` |
+| `soil` | Soil moisture | **float, percent 0-100** | **int, raw ADC** | `-1` |
+| `tank` | Water level | **float, percent 0-100** | **int, raw ADC** | `-1` |
 
 - `temp` and `humi` fail **together**: one DHT11 failure sets both to `-1`.
-- The DHT11 can only be sampled about once per second; reading it more often returns errors.
-- Each `GET /data` performs **fresh blocking reads**. There is no cache.
+- DHT11 spec: 0-50 °C (about ±2 °C) and 20-90 %RH (about ±5 %RH), 1 unit resolution. It can only be sampled about once per second.
+- Each `GET /data` and each `push_sensor_val` performs **fresh blocking reads** (no cache). `get_metrics()` also reads the calibration from NVS on every call.
+- **The two interfaces disagree on `soil` and `tank`** (percent over HTTP, raw over the server link). Snapshot 2 returned raw over both.
 
-### 7.2 Conversions as implemented today
+### 7.2 Calibration and the percent formula
 
-`P(x) = x / 4095 * 100`
+For `soil` and `tank`, `get_metrics()` computes:
 
-| Metric | LCD shows | Dashboard shows | LCD "K" (OK) flag when |
+```
+percent = clamp( (4095 - raw) * 100 / (4095 - ref), 0, 100 )
+```
+
+| Signal | `ref` (NVS key) | Default | How to set it |
 |---|---|---|---|
-| TEMP | `temp` °C | `temp` °C | `temp < 40` |
-| HUMI | `humi` % | `humi` % | `humi < 50` |
-| LAMP | `P(raw)` | `100 - P(raw)`, now labelled **"Lux"** (it is still a percentage, not lux) | `raw < 2048` |
-| SOIL | `100 - P(raw)` | `100 - P(raw)` | `raw < 2048` (about ≥ 50 % moisture) |
-| TANK | `P(raw)` | `100 - P(raw)` | `raw < 2048` |
+| soil | `soil`, the **wet** reference (100 %) | 2048 | Put the sensor in water, then `GET /calibrate/soil` |
+| tank | `tank`, the **full** reference (100 %) | 1930 | Fill the tank, then `GET /calibrate/tank` |
 
-The LCD flag is `K` when OK and `!` otherwise. Those thresholds are **placeholders, not agronomic values**.
+- The other end is **fixed at raw 4095 = 0 %** and is not calibrated. A sensor that reads, say, 3600 when completely dry will never show 0 %.
+- A higher raw value always means a **lower** percent in this formula.
+- If `ref >= 4095` the result is `-1` (bad calibration).
+- Calibration needs the ADC, so it only works after a **STA boot** ([§5.1](#51-boot-sequence-mainmainc)).
 
-### 7.3 Known inconsistency you must account for
+### 7.3 The same reading, different meanings
 
-For **LAMP** and **TANK**, the LCD uses `P(raw)` while the web dashboard uses `100 - P(raw)`, so the same reading is displayed with **opposite meaning** on the two screens. The commented-out water-level task in `water_level.c` treats `raw <= 1500` as a *low-water alert*, which contradicts the tank OK flag above (OK when `raw < 2048`).
+| Output | `soil` | `tank` | `lamp` |
+|---|---|---|---|
+| `GET /data` | `(4095 - raw) / (4095 - soil_wet) * 100` | `(4095 - raw) / (4095 - tank_full) * 100` | raw |
+| Socket.IO `sensor_data` | raw | raw | raw |
+| CSV `log_metrics.csv` | `100 - raw / 4095 * 100` (not calibrated) | `raw / 4095 * 100` (not calibrated, **not inverted**) | raw |
+| Hourly rules ([§7.5](#75-automatic-irrigation-and-alarm-rule)) | raw `>= 3000` means dry: water | raw `> 1228` means water present, raw `< 1228` means alarm | n/a |
+| Serial "OK" flag (`NO-LCD` lines) | `K` when raw `< 2048` | `K` when raw `> 2048` | `K` when raw `< 2048` |
+| Web dashboard | shows `/data` `soil` as received | shows `/data` `tank` as received | estimates PPFD from raw (assumed 10 kΩ divider and constants; **a rough estimate**) |
 
-**Practical rule for all consumers:** treat the **raw ADC value as the source of truth** for `lamp`, `soil` and `tank`, and do a bench calibration per sensor (record raw in air/dry and fully wet/submerged, then map linearly). Don't hard-code either formula until firmware and dashboard are aligned (see [§16](#16-known-issues-and-technical-debt)).
+What this means:
+
+- **Soil** is consistent in direction everywhere (higher raw = drier), but the same raw reading gives different percentages. At raw 3000: `/data` shows 53.5 % with the default calibration, the CSV shows 26.7 %.
+- **Tank direction is contradictory.** `GET /data` says a higher raw reading means *emptier* (0 % at raw 4095). The alarm, the auto-watering interlock, the CSV and the serial flag all say a higher raw reading means *fuller*. They cannot both be right. **Bench-test it**: record the raw `tank` value (from the Socket.IO `sensor_data`) with an empty and a full tank, then fix the formula or the thresholds.
+- `lamp` is raw everywhere except the dashboard estimate. The LDR direction depends on your divider wiring. The dashboard assumes the LDR sits on the supply side of a 10 kΩ resistor (higher raw = brighter).
+- **Consumers:** use the **raw** values (Socket.IO) plus your own calibration, or calibrate the device and use `/data`, but do not mix the two without converting.
+
+### 7.4 CSV logging to flash
+
+The logging task appends one row per hour to `/data/log_metrics.csv`, and every pump run appends a row to `/data/log_watering.csv`. Read them with `GET /logs/metrics` and `GET /logs/watering` ([§8.8](#88-csv-log-endpoints)) or the Socket.IO log commands ([§8.6](#86-socketio-server-link-websocket)).
+
+`log_metrics.csv`
+
+```
+time,soil moisture(%),temperature(C),humidity(%),lamp(LDR Raw 0-4095),tank(%)
+2026-11-09 18:00:12,26.739927,24.000000,55.000000,1830,52.014652
+```
+
+`log_watering.csv`
+
+```
+time,delay(Seconds),amount(L)
+2026-11-09 18:00:15,3.000000,1.800000
+```
+
+Things to know before using this data:
+
+- **Timestamps are local Cairo time with no offset** (`YYYY-MM-DD HH:MM:SS`). The time zone is hard-coded as `EET-2EEST,M4.5.5/0,M10.5.4/24` in `wifi/ntp.c`, so times are ambiguous when the clocks change. The clock comes from SNTP (`pool.ntp.org`). **Without internet the clock stays at 1970**, and rows are stamped `1970-01-01 ...`.
+- The first row is written about 10 s after the logging task starts, which can be **before** SNTP has finished. Check for 1970 timestamps.
+- `soil(%)` and `tank(%)` use the fixed, uncalibrated formulas in [§7.3](#73-the-same-reading-different-meanings). **A failed read leaks through**: with raw `-1` the soil column shows `100.024420` and the tank column `-0.024420`. `temperature` and `humidity` show `-1.000000`.
+- `amount(L)` is **not measured**. It is `0.6 * seconds`, a hard-coded flow-rate guess.
+- Numbers are written with `%f` (6 decimals).
+- The files live on the 1.8 MB `data_rw` partition and grow forever. There is **no rotation and no delete route**. At one row per hour that is well over a year.
+- If a file cannot be opened the row is skipped, **and so is the irrigation rule** ([§7.5](#75-automatic-irrigation-and-alarm-rule)).
+
+### 7.5 Automatic irrigation and alarm rule
+
+The rule lives at the end of `write_metrics_logs()` in `app/main_app.c` and runs **once per hour** (first run about 10 s after the logging task starts). It uses raw ADC values and hard-coded thresholds.
+
+| Condition (raw ADC) | Action |
+|---|---|
+| `tank < 1228` | Yellow LED on, `play_alarm()` (about 3 s, blocking) |
+| `tank >= 1228` | Yellow LED off |
+| `soil >= 3000` **and** `tank > 1228` | `start_watering(NULL)`: red LED on, relay on for **3 s**, relay off, row in `log_watering.csv` |
+
+Caveats:
+
+- The thresholds (3000, 1228) and the 3 s duration are constants. The plant settings saved through `/action/plant/info/pull` or `save_plant_data` are **not used** ([§8.10](#810-plant-settings)).
+- At most one run per hour, and no other cooldown.
+- A read error is `-1`: `tank = -1` counts as `< 1228` and **triggers the alarm**; `soil = -1` never waters.
+- The rule assumes a higher tank raw value means more water, which contradicts `GET /data` ([§7.3](#73-the-same-reading-different-meanings)).
+- It runs in the logging task, so the alarm and the pump run inside a task with a 2 KB stack.
+- Manual watering (`start_watering` over the server link) has **no tank check** and no limits.
+
+This rule is the on-device baseline that any AI recommendation should be compared against ([§13.4](#134-how-ai-should-and-should-not-control-the-pump-)).
 
 ---
 
@@ -410,7 +503,22 @@ For **LAMP** and **TANK**, the LCD uses `P(raw)` while the web dashboard uses `1
 | Versioning | None |
 | CORS | Only `GET /data` sends `Access-Control-Allow-Origin: *`. There is **no `OPTIONS` handler** |
 | Concurrency | Default ESP-IDF HTTP server config: a small number of simultaneous sockets (about 7). Reuse/close connections politely |
-| Always available | All 4 routes are registered in **both** modes (setup and normal) |
+| Always available | All 10 routes are registered in **both** modes. The sensor, calibration and pump routes need `start_app()` and only work after a **STA boot** |
+
+**Routes at a glance**
+
+| Method | Path | Purpose | Section |
+|---|---|---|---|
+| GET | `/` | HTML UI (`dashboard.html` or `setup.html`) | [§8.2](#82-get-) |
+| GET | `/data` | Sensor snapshot (JSON) | [§8.3](#83-get-data) |
+| POST | `/setup/wifi` | Save Wi-Fi credentials | [§8.4](#84-post-setupwifi) |
+| POST | `/setup/token` | Save backend token and IP | [§8.5](#85-post-setuptoken) |
+| GET | `/calibrate/soil`, `/calibrate/tank` | Save the current raw reading as the soil-wet / tank-full reference | [§8.7](#87-calibration-endpoints) |
+| GET | `/logs/metrics`, `/logs/watering` | Download the CSV logs | [§8.8](#88-csv-log-endpoints) |
+| GET | `/action/watering` | **Mis-wired**: returns the HTML page | [§8.9](#89-watering-over-http-mis-wired) |
+| POST | `/action/plant/info/pull` | Save plant thresholds (stored, unused) | [§8.10](#810-plant-settings) |
+
+The server is configured for **10 URI handlers, and all 10 are used**. Raise `max_uri_handlers` before adding a route ([§10.1](#101-add-a-new-http-endpoint)).
 
 ### 8.2 `GET /`
 
@@ -418,7 +526,7 @@ Returns the HTML UI. The page depends on the current Wi-Fi mode:
 
 | Wi-Fi mode | Response |
 |---|---|
-| STA | `dashboard.html`, a live dashboard polling `/data` every 3 s, plus the Wi-Fi and token forms |
+| STA | `dashboard.html`, a live dashboard polling `/data` every 3 s (temperature, humidity, soil %, tank %, and a light tile that estimates PPFD from the raw `lamp` value), plus the Wi-Fi, token and calibration forms |
 | anything else (AP) | `setup.html` |
 
 - `200 text/html`, streamed in 256-byte chunks from `/static/*.html`.
@@ -431,11 +539,11 @@ This route is for humans and browsers. **Mobile apps should use `/data`.**
 Returns one fresh snapshot of all sensors.
 
 ```bash
-curl -s http://192.168.1.50/data
+curl -s http://liveleaf.local/data
 ```
 
 ```json
-{"temp":24,"humi":55,"lamp":1830,"soil":2410,"tank":3100}
+{"temp":24,"humi":55,"lamp":1830,"soil":53.49291801452637,"tank":78.1}
 ```
 
 | Field | Type | Unit | Range | On failure |
@@ -443,19 +551,21 @@ curl -s http://192.168.1.50/data
 | `temp` | number | °C | 0-50 (DHT11 spec) | `-1` |
 | `humi` | number | %RH | 20-90 (DHT11 spec) | `-1` |
 | `lamp` | integer | raw ADC counts | 0-4095 | `-1` |
-| `soil` | integer | raw ADC counts | 0-4095 | `-1` |
-| `tank` | integer | raw ADC counts | 0-4095 | `-1` |
+| `soil` | number | **percent, calibrated** ([§7.2](#72-calibration-and-the-percent-formula)) | 0-100 | `-1` |
+| `tank` | number | **percent, calibrated** | 0-100 | `-1` |
+
+> ⚠️ **Changed in snapshot 3.** `soil` and `tank` used to be raw ADC integers. They are now floats in percent. Clients written for the old format must be updated. The Socket.IO `sensor_data` event still carries raw `soil` and `tank` ([§8.6](#86-socketio-server-link-websocket)).
 
 Response headers: `Content-Type: application/json`, `Access-Control-Allow-Origin: *`, `Cache-Control: no-store`.
 
 Rules of thumb:
 
 - A `-1` means "this sensor failed to read". It is **not a measurement**. Drop it or store it as `null`.
-- The response always has HTTP `200` as long as the server could build the JSON. Sensor errors are reported **in-band** as `-1`.
-- `500` is returned only if JSON allocation fails.
-- **Poll no faster than every 2-3 seconds**, because the DHT11 limit applies and several clients polling at once can collide on the DHT read.
+- In a **setup-mode boot** the ADC is not initialised, so `lamp`, `soil` and `tank` are `-1` ([§5.1](#51-boot-sequence-mainmainc)).
+- The percent fields are floats converted from `float`, so they may print many decimals. Round on the client.
+- The response always has HTTP `200` as long as the server could build the JSON. Sensor errors are reported **in-band** as `-1`. `500` is returned only if JSON allocation fails.
+- **Poll no faster than every 2-3 seconds**, because of the DHT11 limit and because each call reads NVS and the sensors.
 - The payload has **no timestamp, device ID or firmware version**. Whoever polls must attach them.
-- The same five fields are sent over the server link as the `sensor_data` event ([§8.6](#86-socketio-server-link-websocket)).
 
 ### 8.4 `POST /setup/wifi`
 
@@ -525,7 +635,7 @@ Implemented in `webserver/ws.c`. The device is a **Socket.IO v4 client** (Engine
 | Namespace | Default `/`. The device sends `40` with no namespace and no auth payload |
 | Started | On every `WIFI_EVENT_STA_CONNECTED`. Skipped if NVS has no `ip` |
 | Reconnect | Left to the `esp_websocket_client` library defaults. The app adds no logic |
-| Status on the device | Serial log tag `LIVELEAF_WS` only. Nothing is shown on the LCD |
+| Status on the device | Serial log tag `LIVELEAF_WS` only |
 
 Handshake and normal operation:
 
@@ -546,47 +656,100 @@ sequenceDiagram
     D->>S: 42["sensor_data", {"temp":24,"humi":55,"lamp":1830,"soil":2410,"tank":3100}]
 ```
 
-**Events**
+**Messages**
 
 | Direction | Event | Payload | Meaning |
 |---|---|---|---|
-| server -> device | `device_command` | `{"action": "<name>"}` | A command. Supported actions are in the next table |
-| device -> server | `sensor_data` | `{"temp","humi","lamp","soil","tank"}` | One telemetry snapshot. Same fields, units and `-1` convention as `GET /data` ([§8.3](#83-get-data)) |
+| server -> device | `device_command` | `{"action": "<name>", ...}` | A command. See the next table |
+| device -> server | `sensor_data` | `{"temp","humi","lamp","soil","tank"}` | One telemetry snapshot. Same fields as `GET /data`, **but `soil` and `tank` are raw ADC counts** |
+| device -> server | (none: raw binary frames) | CSV file contents | Answer to `push_sensor_log` / `push_watering_log` |
 
 **`device_command` actions**
 
-| `action` | Status | What the device does |
-|---|---|---|
-| `push_sensor_val` | ✅ | Reads all sensors and emits one `sensor_data` event |
-| `pump_on` | 🟡 | Only logs `INTERRUPT: Turning on Water Pump!`. **The relay is not driven** |
-| `pump_off` | 🚧 | Commented out in the firmware |
-| anything else | n/a | Ignored silently. So are events with other names |
+| `action` | Extra fields | Status | What the device does |
+|---|---|---|---|
+| `push_sensor_val` | none | ✅ | Reads all sensors and emits one `sensor_data` event |
+| `push_sensor_log` | none | 🟡 | Streams `/data/log_metrics.csv` as one fragmented **binary** WebSocket message (1 KB chunks, 5 s send timeout) |
+| `push_watering_log` | none | 🟡 | Same, for `/data/log_watering.csv` |
+| `start_watering` | `duration` (seconds, number) | 🟡 | Runs the pump for `duration` seconds **inside the WebSocket callback** (blocking). No upper limit, no tank check, no acknowledgement |
+| `save_plant_data` | `data` (object, [§8.10](#810-plant-settings)) | ⚠️ | **Do not use: it crashes the device** (double free, [§16](#16-known-issues-and-technical-debt)). The values would be stored but are not used anyway |
+| anything else | n/a | n/a | Ignored silently. So are events with other names |
+
+`pump_on` and `pump_off` from snapshot 2 no longer exist. `start_watering` replaces them.
 
 Raw frames, as they appear on the wire:
 
 ```
 server -> device   42["device_command",{"action":"push_sensor_val"}]
+server -> device   42["device_command",{"action":"start_watering","duration":5}]
 device -> server   42["sensor_data", {"temp":24,"humi":55,"lamp":1830,"soil":2410,"tank":3100}]
 ```
 
 **Behavior to design around**
 
-- **Telemetry is on request only.** The comment above `push_sensor_data()` says it should run from a periodic task, but nothing calls it except the `push_sensor_val` command. To build a time series the backend must emit `push_sensor_val` on a schedule (every 5 s or slower, because of the DHT11 limit).
-- **No acknowledgements** (no Socket.IO ack ids), so `pump_on` gives no feedback, and there is no error reporting.
+- **Telemetry is on request only.** Nothing sends `sensor_data` except the `push_sensor_val` command, so the backend must emit it on a schedule (every 5 s or slower, because of the DHT11 limit). The device also logs hourly to its own CSV files.
+- **No acknowledgements** (no Socket.IO ack ids): `start_watering` gives no result and nothing reports errors.
 - **No device ID or timestamp** in the messages. The connection (token) is the identity. Stamp readings when they arrive.
 - **A rejected token is invisible to the device.** The server answers the CONNECT with a `44{...}` packet, which the firmware ignores, and the device keeps answering pings. Detect and log rejects on the server side.
-- Incoming events are parsed only when a single text frame holds a two-element array `["name", {object}]`.
-- A disconnect is only logged. Re-connection is up to the library.
+- **The CSV upload does not work with a stock Socket.IO server.** The firmware sends raw binary frames that are not Socket.IO packets. In a test with `python-socketio` 5.x the server raised `ValueError: invalid literal for int()` inside `_handle_eio_message`, dropped the frame, and kept the connection open. The data is lost. Until firmware wraps the logs in a Socket.IO event, read the logs with `GET /logs/*` on the LAN, or handle raw Engine.IO binary messages on the server.
+- **`start_watering` blocks the WebSocket task for the whole run.** During that time the device cannot answer Engine.IO pings. With the default `pingInterval` of 25 s and `pingTimeout` of 20 s, a long run can make the server drop the connection. The firmware computes `(int)duration * 1000`, so fractional seconds are truncated. A message without `duration` crashes the device (NULL pointer). **The backend must validate and bound `duration`** (for example 1 to 10 s), because the device does not.
+- Incoming events are parsed only when a single text frame holds a two-element array `["name", {object}]`. A disconnect is only logged.
 - Plain `ws://`, token in the URL, fixed port: acceptable for the prototype, not for production.
 
-> **How this was checked.** The handshake, ping/pong, `device_command` and `sensor_data` framing were tested against a Socket.IO v4 server (`python-socketio` 5.18) using a script that re-implements the logic of `ws.c` over a raw WebSocket. It was **not** tested on a real device. A reference server is in [§12.6](#126-backend-checklist-and-reference-stub).
+> **How this was checked.** The handshake, ping/pong, `device_command` and `sensor_data` framing were tested against a Socket.IO v4 server (`python-socketio` 5.18) using a script that re-implements the logic of `ws.c` over a raw WebSocket. The binary-frame behavior above was tested the same way. The new commands (`start_watering`, `save_plant_data`, the log pushes) were **not** tested end to end, and nothing was tested on a real device. A reference server is in [§12.6](#126-backend-checklist-and-reference-stub).
 
-### 8.7 Endpoints not available yet (return 404)
+### 8.7 Calibration endpoints
+
+```bash
+curl -i http://liveleaf.local/calibrate/soil   # sensor in water  -> stores the "wet" reference
+curl -i http://liveleaf.local/calibrate/tank   # tank full        -> stores the "full" reference
+```
+
+- Each call reads the **current raw ADC value** and stores it in NVS (`soil` / `tank`). `GET /data` uses it immediately; the Socket.IO raw values and the CSV do not.
+- `200 OK` (`text/plain`), or `500 calibrate again` if the ADC read fails (always the case in a setup-mode boot).
+- These are **state-changing GET requests with no body and no auth**. Anyone on the LAN can recalibrate the device, and a link prefetcher could trigger them.
+- The buttons in `setup.html` and `dashboard.html` do not work: their `calibrate()` function uses variables that do not exist, so the browser throws before sending ([§16](#16-known-issues-and-technical-debt)). Call the routes directly.
+
+### 8.8 CSV log endpoints
+
+```bash
+curl -s http://liveleaf.local/logs/metrics  -o log_metrics.csv
+curl -s http://liveleaf.local/logs/watering -o log_watering.csv
+```
+
+- `200 text/csv`, streamed in 256-byte chunks from `/data/log_*.csv`. Column formats and caveats are in [§7.4](#74-csv-logging-to-flash).
+- `500 Failed to open HTML file` (a copy-pasted message) when the file does not exist yet, for example before the first hourly row or in a setup-mode boot.
+- No CORS headers, no filtering by time, and no way to clear or rotate the files.
+
+### 8.9 Watering over HTTP (mis-wired)
+
+`GET /action/watering` is registered, but its handler in `routes.h` is `starting_page_handle`. It therefore returns the **HTML page** (`200 text/html`) and does **not** water. A real handler, `start_watering_handle`, exists in `controller.c` (it expects a JSON body `{"duration": <seconds>}`) but is not connected, and it has bugs ([§16](#16-known-issues-and-technical-debt)). Today the pump can only be started by the hourly rule or by the Socket.IO `start_watering` command.
+
+### 8.10 Plant settings
+
+```bash
+curl -i -X POST http://liveleaf.local/action/plant/info/pull \
+  -H 'Content-Type: application/json' \
+  -d '{"h_soil":3000,"l_soil":1500,"h_temp":35,"l_temp":10,"h_humi":80,"l_humi":30,"interval":3600}'
+```
+
+| Field | Stored as (NVS key) | Notes |
+|---|---|---|
+| `h_soil`, `l_soil`, `h_temp`, `l_temp`, `h_humi`, `l_humi` | same name, int32 | Presumably high and low limits (an assumption: the firmware gives no meaning or units). Decimals are truncated |
+| `interval` | `interval`, int32 | Presumably the logging or telemetry interval. **Not used**: the logging task always sleeps 1 hour |
+
+- All fields are optional numbers; others are ignored. The response is `200 OK` (`text/plain`).
+- It has the same **error-path fall-through** as the setup routes ([§8.4](#84-post-setupwifi)), so a failure is followed by a `200 OK` too.
+- Unlike the calibration routes it never calls `commit_nvs()`.
+- **Nothing reads these values.** The irrigation rule uses fixed thresholds ([§7.5](#75-automatic-irrigation-and-alarm-rule)). Treat the endpoint as a placeholder for future settings.
+
+### 8.11 Endpoints not available yet (return 404)
 
 | Endpoint | Status |
 |---|---|
-| Pump control (`/pump`...) | 🚧 (the pump can only be asked over the server link, and that is log-only) |
+| Working HTTP pump route | 🚧 (`/action/watering` exists but is mis-wired, [§8.9](#89-watering-over-http-mis-wired)) |
 | Device info / reboot / reset / config | 🚧 (see [§17](#17-proposed-roadmap-and-api-additions)) |
+| Clear or rotate the CSV logs | 🚧 |
 
 ---
 
@@ -598,13 +761,17 @@ device -> server   42["sensor_data", {"temp":24,"humi":55,"lamp":1830,"soil":241
 
 | Function | File | Description |
 |---|---|---|
-| `webserver_register()` | `app.c` | Starts the HTTP server (`HTTPD_DEFAULT_CONFIG()`) and registers the 4 routes from `routes.h` |
+| `webserver_register()` | `app.c` | Starts the HTTP server (`HTTPD_DEFAULT_CONFIG()` with `max_uri_handlers = 10`) and registers the 10 routes from `routes.h` |
 | `recv_req_data(req, buf)` | `app.c` | Reads the full request body into `buf` and null-terminates it. `buf` must be at least `content_len + 1` bytes. Rejects empty bodies and bodies over `MAX_PAYLOAD_SIZE` (2048) with `400 Invalid size` |
 | `send_req_data(file, req)` | `app.c` | Streams a `FILE*` to the client in 256-byte chunks and **closes the file**. The caller must finish the response with `httpd_resp_send_chunk(req, NULL, 0)` |
-| `starting_page_handle` | `controller.c` | `GET /`. Chooses `dashboard.html` or `setup.html` by Wi-Fi mode |
+| `starting_page_handle` | `controller.c` | `GET /`. Chooses `dashboard.html` or `setup.html` by Wi-Fi mode. **Also (by mistake) the handler of `GET /action/watering`** |
 | `setup_wifi_handle` | `controller.c` | `POST /setup/wifi`. Parses JSON with cJSON and stores values in NVS |
-| `setup_cloud_credentials` | `controller.c` | `POST /setup/token`. Parses `token` and `url` and stores them in NVS as `token` and `ip`. A copy of `setup_wifi_handle`, including its error-path quirk |
-| `read_endpoint_handle` | `controller.c` | `GET /data`. Reads all sensors and builds the JSON |
+| `setup_cloud_credentials` | `controller.c` | `POST /setup/token`. Stores `token` and `url` in NVS as `token` and `ip`. A copy of `setup_wifi_handle`, including its error-path quirk |
+| `read_endpoint_handle` | `controller.c` | `GET /data`. Calls `get_metrics()` and returns `temp`, `humi`, raw `lamp`, and `soil_percent` / `tank_percent` as `soil` / `tank` |
+| `set_soil_calibration_handle`, `set_tank_calibration_handle` | `controller.c` | `GET /calibrate/soil` and `/calibrate/tank`. Read the ADC once, store the raw value in NVS (`soil` / `tank`) and commit |
+| `send_metrics_logs_handle`, `send_watering_logs_handle` | `controller.c` | `GET /logs/metrics` and `/logs/watering`. Stream the CSV file as `text/csv` |
+| `start_watering_handle` | `controller.c` | Parses `{"duration": seconds}` and calls `start_watering()`. **Not registered** (see above) and buggy |
+| `plant_set_info_handle` | `controller.c` | `POST /action/plant/info/pull`. Stores the optional plant settings in NVS (no commit) |
 
 The route table lives in `routes.h` as `static const httpd_uri_t` objects. It has no include guard, so **include it only from `app.c`**.
 
@@ -627,24 +794,26 @@ Return value: `ESP_OK` on success, otherwise an error. `ESP_ERR_INVALID_ARG` for
 
 | API | Behavior |
 |---|---|
-| `lcd_drv_init()` | Creates the 16x2 LCD and prints the splash. Returns `hd44780_t*` or `NULL` |
-| `lcd_print_log(lcd, msg)` | Writes `msg` (14 chars, right-aligned) plus `..` on **row 1**, then **blocks for 2 s** (new) |
-| `lcd_print_wifi(lcd)` | Writes the 3-char Wi-Fi icon on row 0 and the IP (or an error message) on row 1 |
-| `lcd_print_ip(lcd, ifkey)` | Prints the IP of `"WIFI_STA_DEF"` or `"WIFI_AP_DEF"` on row 1 |
-| `lcd_print_value(lcd, label, value, unit, ok)` | Row 0, columns 3-14: label + value. Column 15: `K` or `!`. A negative value prints `ERROR` and forces `!` |
+| `lcd_drv_init()` | **Stub.** Returns `NULL`. `hd44780_t` is now a `typedef int` and the HD44780 code is commented out |
+| `lcd_print_log(lcd, msg)` | **Stub.** Logs `msg` with tag `NO-LCD`. The old 2 s delay is gone |
+| `lcd_print_value(lcd, label, value, unit, ok)` | **Stub.** Logs `"<LABEL> <value><unit> K"` (or `!`), at most 12 characters. A negative value logs `<LABEL> ERROR` |
+| `lcd_print_wifi(lcd)`, `lcd_print_ip(lcd, ifkey)` | **Stubs** that do nothing |
 | `init_buzzer()` / `play_startup()` | Configure GPIO13 / play 2 beeps (500 ms on, 500 ms off). **Blocking** |
+| `play_alarm()` | 1 s on, 1 s off, 1 s on. **Blocking** (about 3 s) |
 | `led_config()` | Configures GPIO 2, 14, 27 as outputs |
-| `led_red_toggle()` / `led_yellow_toggle()` | Flip the red (14) / yellow (27) LED |
-| `relay_init()` 🟡 | Configures GPIO26 as open-drain output and releases the relay (OFF) |
-| `start_watering()` 🟡 | Toggles the red LED, pulls GPIO26 low (pump ON), **blocks for 3 s** with `vTaskDelay`, releases it (pump OFF), toggles the LED back |
+| `led_red_toggle()` | Flips the red LED (14) |
+| `led_yellow_on()` / `led_yellow_off()` | Set the yellow LED (27). `led_yellow_toggle()` was removed |
+| `relay_init()` | Configures GPIO26 as a **push-pull** output and presets it to OFF (`0`) |
+| `start_watering(int *delay_ms)` | `NULL` means 3000 ms. Toggles the red LED, sets GPIO26 to ON (`1`), **blocks** for `delay_ms`, sets it to OFF (`0`), toggles the LED back, then calls `write_watering_log()`. There is no mutex, so two overlapping calls (for example the hourly rule and a server command) can cut each other's run short |
+| `write_watering_log(int *delay_ms)` | Appends `time,seconds,litres` to `/data/log_watering.csv` (litres = `0.6 * seconds`, an assumed flow rate) |
 
-> 🟡 `relay_init()` and `start_watering()` are **not called anywhere** (`start_app()` has both calls commented out). They must be integrated, together with safety logic, before the pump works. See [§17](#17-proposed-roadmap-and-api-additions).
+`relay_init()` is called from `start_app()`, so the pump only works after a STA boot. See the polarity warning in [§3](#3-hardware-and-pin-map).
 
 ### 9.4 Storage (`fs/`)
 
 | API | Behavior |
 |---|---|
-| `storage_setup()` | Mounts partition `data_r` **read-only** at `/static` (max 4 open files, never formats) |
+| `storage_setup()` | Mounts partition `data_r` **read-only** at `/static` (never formats), then partition `data_rw` **read-write with wear levelling** at `/data` (**formats it if the mount fails**). Max 4 open files per mount |
 | `nvs_init()` | `nvs_flash_init()`, erasing and retrying if the partition is full or has a new version |
 | `open_nvs_handle()` | Opens namespace `"nvs"` read-write. Returns `0` on failure |
 | `store_nvs_int / read_nvs_int` | int32 set / get by key |
@@ -658,29 +827,36 @@ Return value: `ESP_OK` on success, otherwise an error. `ESP_ERR_INVALID_ARG` for
 | `wifi_setup()` | One-time init of netif, the default event loop and a logging handler |
 | `wifi_ap_setup()` | Creates the SoftAP (`LiveLeaf Setup`), applies the `192.168.1.1/24` DHCP config and starts Wi-Fi |
 | `dhcp_setup(netif)` | Stops DHCP, sets a static `192.168.1.1/24`, restarts DHCP |
+| `start_mdns()` | In `sta.c`. `mdns_init()`, hostname `liveleaf`, instance name `LiveLeaf Demo Device`, service `_http._tcp` on port 80. Uses `ESP_ERROR_CHECK` |
+| `print_time()` | In `ntp.c`. Starts SNTP with `pool.ntp.org`, waits up to 15 x 2 s, then sets the time zone `EET-2EEST,M4.5.5/0,M10.5.4/24` (Cairo) and logs the local time |
 | `wifi_sta_connect(&nvs_handle)` | Reads `ssid`/`pwd` from NVS, connects, **blocks** until connected or failed. Returns `ESP_OK` even on failure. Its event handler also calls `app_websocket_start()` on `STA_CONNECTED` and `wifi_ap_setup()` after the 5th failed retry |
 
 ### 9.6 App layer (`app/`)
 
 | API | Behavior |
 |---|---|
-| `start_app()` | Initializes LCD, buzzer, LEDs and ADC, and creates the LCD status task |
+| `start_app()` | `relay_init()`, LCD stub, buzzer and startup beeps, LEDs, `adc_manager_init()`, then creates the logging task. **Called only in a STA boot** |
 | `start_setup_server()` | `wifi_setup()` + `wifi_ap_setup()` (name is misleading: it starts the **SoftAP**; the HTTP server is started separately by `webserver_register()`) |
-| `get_metrics()` | Reads all sensors into `Metrics_t`, using `-1` for any failed read. Renamed from `get_formatted_metrics()` and now declared in `main_app.h`. Used by the LCD task and by `ws.c` |
-| `Metrics_t` | `{ int tank; int soil; int ldr; float temp; float humidity; }` |
+| `get_metrics()` | Reads all sensors and the soil/tank calibration from NVS into `Metrics_t`, using `-1` for any failed read. Used by `/data`, `push_sensor_data()` and the logging task |
+| `statues_updater` (task) | Waits 5 s, logs the 5 metrics once, waits 5 s, then loops: `write_metrics_logs()` and sleep 1 hour |
+| `write_metrics_logs()` | Appends the CSV row, then runs the alarm and auto-watering rule ([§7.5](#75-automatic-irrigation-and-alarm-rule)). Not declared in the header |
+| `get_current_time(buf)` | Formats the local time as `%Y-%m-%d %H:%M:%S` into `buf` (at least 20 bytes). Declared in `main_app.h` |
+| `Metrics_t` | `{ int tank; float tank_percent; int soil; float soil_percent; int ldr; float temp; float humidity; }` |
 
-`Metrics_t` is the struct shared by the LCD task and `ws.c`. Reuse it for logging or an automation loop.
+`Metrics_t` is shared by the logging task, `/data` and `ws.c`. Reuse it for any new consumer.
 
 ### 9.7 Server link (`webserver/ws.c`)
 
 | API | Behavior |
 |---|---|
 | `app_websocket_start()` | Reads `ip` and `token` from NVS, builds `ws://<ip>:5000/socket.io/?EIO=4&transport=websocket&token=<token>` (512-byte buffer), creates the `esp_websocket_client`, registers the event handler and starts it. Returns silently if `ip` is missing. Called from the Wi-Fi event handler on `STA_CONNECTED` |
-| `push_sensor_data()` | If the client is connected, calls `get_metrics()` and sends `42["sensor_data", {...}]` (256-byte payload buffer). Called only from the `push_sensor_val` command |
-| `websocket_event_handler` (static) | Engine.IO/Socket.IO state machine: replies `40` to the open packet `0...`, replies `3` to a ping `2`, and parses `42[...]` events. Only `device_command` is handled |
+| `push_sensor_data()` | If the client is connected, calls `get_metrics()` and sends `42["sensor_data", {...}]` (256-byte buffer) with **raw** `soil` and `tank`. Called by the `push_sensor_val` command |
+| `push_file_logs_raw(path)` | Streams a file as one fragmented binary WebSocket message in 1 KB chunks (`send_bin_partial`, `send_cont_msg`, `send_fin`, 5 s timeout each). Used by `push_sensor_log` and `push_watering_log`. Returns an `esp_err_t`; the server is not told about failures |
+| `handle_plant_set_info_ws(root)` | Stores the optional plant settings in NVS. **It calls `cJSON_Delete(root)` on a node it does not own**, which causes a double free ([§16](#16-known-issues-and-technical-debt)) |
+| `websocket_event_handler` (static) | Engine.IO/Socket.IO state machine: replies `40` to the open packet `0...`, replies `3` to a ping `2`, and parses `42[...]` events. Handles `device_command` actions as listed in [§8.6](#86-socketio-server-link-websocket) |
 | `ws_client` | Global (non-static) client handle |
 
-The event handler runs in the WebSocket library's context, so keep command handlers **short and non-blocking**. `push_sensor_data()` already does blocking sensor reads there.
+The event handler runs in the WebSocket library's context. Everything it calls (sensor reads, file streaming, **the whole pump run**) blocks that context, so the connection cannot answer pings meanwhile. Keep command handlers short.
 
 ---
 
@@ -693,28 +869,18 @@ The event handler runs in the WebSocket library's context, so keep command handl
 3. Add an `httpd_uri_t` in `webserver/routes.h`.
 4. Register it in `webserver_register()` in `webserver/app.c`.
 
-The default server allows 8 URI handlers (4 are used). Raise `config.max_uri_handlers` in `start_webserver()` if you need more.
+`start_webserver()` sets `config.max_uri_handlers = 10`, and **all 10 slots are used**. Raise it before adding a route.
 
 If the endpoint will be called from a browser with `Content-Type: application/json` on a different origin, you must also add an `OPTIONS` handler (preflight). Native mobile clients don't need it.
 
-### 10.2 Example: expose the pump 💡 (untested sketch)
+### 10.2 Fix the HTTP pump route 💡
 
-```c
-// controller.c
-#include "../devices/water_pump.h"
+`GET /action/watering` currently points at the page handler. To expose the pump over HTTP properly:
 
-esp_err_t pump_start_handle(httpd_req_t *req)
-{
-    // TODO before enabling: relay_init() must have been called at boot;
-    // add tank-empty interlock, cooldown, and max run time.
-    // NOTE: start_watering() blocks ~3 s inside the HTTP task.
-    start_watering();
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, "{\"ok\":true}", HTTPD_RESP_USE_STRLEN);
-}
-```
-
-Then wire it through `controler.h`, `routes.h` (`HTTP_POST`, `/pump`) and `webserver_register()`. For production use, run watering in its own task and return immediately.
+1. In `routes.h`, set `.handler = start_watering_handle` and change the method to `HTTP_POST` (a state-changing action should not be a GET).
+2. Fix `start_watering_handle` in `controller.c` first. Its `cleanup:` label runs on every call and frees `root` twice (`cJSON_Delete` then `cJSON_free`), and when `duration` is missing it jumps there and **still calls `start_watering()` with an uninitialised value**. Return right after the `400`, and free `root` once.
+3. Bound the duration (for example 1 to 10 s) and check the tank before starting.
+4. `start_watering()` blocks, so run it in its own task and answer the request immediately. The same applies to the Socket.IO command.
 
 ### 10.3 Add a new analog sensor
 
@@ -722,19 +888,20 @@ Then wire it through `controler.h`, `routes.h` (`HTTP_POST`, `/pump`) and `webse
 2. Add `adc_oneshot_config_channel(...)` in `adc_manager_init()`.
 3. Create `sensors/<name>.c/.h` with a `<name>_read(int *out)` modeled on `soil_sensor.c`.
 4. Add the `.c` file to `main/CMakeLists.txt` (`SRCS`).
-5. Add a field to `Metrics_t` and `get_metrics()`, then expose it in `read_endpoint_handle`, in `push_sensor_data()` (`ws.c`) and (optionally) the LCD cycle.
+5. Add a field to `Metrics_t` and `get_metrics()`, then expose it in `read_endpoint_handle`, in `push_sensor_data()` (`ws.c`) and, if it should be logged, in `write_metrics_logs()` (CSV header and row).
 6. **Document the new JSON field here and tell the mobile/backend/AI teams**, because it is an API change.
 
 ### 10.4 Change the web pages
 
-Edit `main/storage/*.html` and rebuild and flash. `fatfs_create_rawflash_image(data_r "storage" FLASH_IN_PROJECT)` packs the folder into the `data_r` partition (128 KB total). The FATFS mount is read-only, so the pages **cannot be changed at runtime**. Note that `setup.html` and `dashboard.html` now carry copies of the same two forms and JavaScript, so change both.
+Edit `main/storage/*.html` and rebuild and flash. `fatfs_create_rawflash_image(data_r "storage" FLASH_IN_PROJECT)` packs the folder into the `data_r` partition (128 KB total). The FATFS mount is read-only, so the pages **cannot be changed at runtime**. Note that `setup.html` and `dashboard.html` now carry copies of the same four forms and JavaScript, so change both. Runtime data such as the CSV logs lives on the separate read-write `/data` partition.
 
 ### 10.5 Add a new server command (Socket.IO)
 
-1. In `websocket_event_handler` (`webserver/ws.c`), add an `else if (strcmp(action->valuestring, "<name>") == 0)` branch next to `push_sensor_val`.
-2. Keep it short and non-blocking. To make `pump_on` real, call `relay_init()` once at boot and hand the work to a pump task (for example with a task notification) instead of calling `start_watering()`, which blocks for 3 s.
-3. If the backend needs an answer, emit an event the same way `push_sensor_data()` does (`42["<event>", {...}]`). There are no Socket.IO acks today.
-4. Document the action in [§8.6](#86-socketio-server-link-websocket) and tell the backend team.
+1. In `websocket_event_handler` (`webserver/ws.c`), add another `if (strcmp(action->valuestring, "<name>") == 0)` block next to the existing ones (they are independent `if`s, not an `else if` chain). Read extra fields from `event_data_obj` and **check every field for NULL and its type** before using it (`start_watering` does not, and crashes without `duration`).
+2. Keep it short and non-blocking. `start_watering` shows what *not* to do: it blocks the WebSocket task for the whole pump run. Hand long work to a task (for example with a task notification) and report back when it is done.
+3. If the backend needs an answer, emit an event the same way `push_sensor_data()` does (`42["<event>", {...}]`). There are no Socket.IO acks today. Do **not** send raw binary frames unless the server is built to receive them.
+4. Free cJSON objects exactly once. `handle_plant_set_info_ws()` deletes a node it does not own, which is the bug to avoid.
+5. Document the action in [§8.6](#86-socketio-server-link-websocket) and tell the backend team.
 
 ---
 
@@ -742,7 +909,7 @@ Edit `main/storage/*.html` and rebuild and flash. `fatfs_create_rawflash_image(d
 
 ### 11.1 Onboarding flow to implement
 
-1. Ask the user to power on a fresh device (LCD shows the `<O>` icon and `192.168.1.1`).
+1. Ask the user to power on a fresh device. Its Wi-Fi network `LiveLeaf Setup` becomes visible (the LCD is disabled, so there is no on-device indication).
 2. Join SoftAP `LiveLeaf Setup` / password `liveleaf` programmatically:
    - Android: `WifiNetworkSpecifier` via `ConnectivityManager.requestNetwork`.
    - iOS: `NEHotspotConfiguration`.
@@ -752,36 +919,51 @@ Edit `main/storage/*.html` and rebuild and flash. `fatfs_create_rawflash_image(d
 6. If the device must reach the backend, `POST http://192.168.1.1/setup/token` with `{"token": "...", "url": "<backend host or IP>"}` ([§8.5](#85-post-setuptoken)). `url` has no scheme or port (the port is fixed to 5000). Get the token from your backend.
 7. Tell the user to **power-cycle the device** (the firmware does not reboot itself).
 8. Rejoin the phone to the home Wi-Fi, then discover the device ([§11.2](#112-finding-the-device)).
+9. Calibrate the sensors: soil sensor in water, then `GET /calibrate/soil`; tank full, then `GET /calibrate/tank` ([§8.7](#87-calibration-endpoints)). This only works after the reboot into STA mode.
 
-If the credentials were wrong, the device should fall back to the SoftAP after its retries (LCD shows `<O>` and `192.168.1.1` again; this fallback is not verified on hardware). Repeat from step 2.
+If the credentials were wrong, the device should fall back to the SoftAP after its retries (the `LiveLeaf Setup` network reappears; this fallback is not verified on hardware). Repeat from step 2.
 
 ### 11.2 Finding the device
 
-There is **no mDNS and no device ID** endpoint. Options today:
+After it joins Wi-Fi, the device advertises itself with **mDNS**:
 
-- Ask the user to type the **IP shown on the LCD** (row 2 while the icon is `<->`).
-- Scan the local /24 for hosts that answer `GET /data` with the expected JSON keys.
-- Recommend a **DHCP reservation** in the router, because the device uses a dynamic IP.
+| mDNS item | Value |
+|---|---|
+| Hostname | `liveleaf.local` |
+| Instance name | `LiveLeaf Demo Device` |
+| Service | `_http._tcp`, port 80 |
 
-If this is painful, ask firmware to add mDNS and a `GET /info` ([§17](#17-proposed-roadmap-and-api-additions)).
+- Android: browse `_http._tcp` with `NsdManager`, or resolve `liveleaf.local`. iOS: browse with Bonjour (`NWBrowser`) and add `_http._tcp` to `NSBonjourServices`.
+- **The name is hard-coded**, so it is not unique per device. With two devices on one network the mDNS stack may rename one of them, and you cannot tell them apart by name. Until a device ID exists ([§17](#17-proposed-roadmap-and-api-additions)), identify a device by the token you provisioned into it.
+- If mDNS is blocked (some routers and guest networks), fall back to the IP from the router's client list (set a **DHCP reservation**, the IP is dynamic), the serial log (`got ip:`), or a scan of the local /24 for hosts that answer `GET /data`.
+- The LCD no longer shows the IP, because it is disabled in the code.
 
 ### 11.3 Reading data
 
 - Call `GET /data` every **3-5 s** while the screen is visible. Use a 5 s timeout and stop polling in the background.
 - Treat `-1` as "sensor error", not as a value. Show a warning state for that tile.
-- Handle `soil`, `lamp`, `tank` as **raw 0-4095** and apply calibrated conversions ([§7.3](#73-known-inconsistency-you-must-account-for)).
+- `lamp` is **raw 0-4095**. `soil` and `tank` are **percentages (0-100)** from `GET /data` ([§7](#7-sensor-data-pipeline)). They depend on the calibration ([§8.7](#87-calibration-endpoints)), and the tank direction is still unresolved ([§7.3](#73-the-same-reading-different-meanings)). Round the floats before display.
 - Attach your own timestamp and device identifier before uploading anywhere.
 - A device that does not respond is either off, out of range, on a new IP, or failed to join Wi-Fi. Show an "offline / check device" state.
 
 ### 11.4 Platform requirements
 
 - The API is **cleartext HTTP**. Allow it for local addresses: Android `usesCleartextTraffic` / network-security config; iOS ATS `NSAllowsLocalNetworking`.
-- iOS requires the **Local Network** permission prompt (`NSLocalNetworkUsageDescription`).
+- iOS requires the **Local Network** permission prompt (`NSLocalNetworkUsageDescription`), and `NSBonjourServices` for mDNS.
 - Phones may refuse to join the AP if they do not support **PMF (802.11w)**, since the SoftAP requires it.
 
-### 11.5 What you cannot do yet
+### 11.5 Actions and limits
 
-Real pump control (the `pump_on` command is only logged by the firmware), device settings, firmware update, reading history, and checking Wi-Fi or server-link status after provisioning (the device reports neither, and the LCD does not show the server link). Plan UI states and feature flags accordingly.
+| Action | How | Status |
+|---|---|---|
+| Calibrate soil / tank | `GET /calibrate/soil`, `GET /calibrate/tank` ([§8.7](#87-calibration-endpoints)) | ✅ STA boot only |
+| Download history | `GET /logs/metrics`, `GET /logs/watering` ([§8.8](#88-csv-log-endpoints)) | ✅ Hourly, local-time CSV |
+| Start the pump | **Not over HTTP** (the route is mis-wired, [§8.9](#89-watering-over-http-mis-wired)). Ask the **backend** to send the Socket.IO `start_watering` command, and bound the duration | 🟡 |
+| Change plant thresholds | `POST /action/plant/info/pull` stores them, but the firmware ignores them | 🟡 |
+| Device info, reboot, reset, firmware update | Not available | 🚧 |
+| Wi-Fi or server-link status after provisioning | The device reports neither (the LCD is disabled) | 🚧 |
+
+Plan UI states and feature flags accordingly.
 
 ---
 
@@ -794,8 +976,8 @@ Real pump control (the `pump_on` command is only logged by the firmware), device
 | Does the device call a server? | **Yes (prototype).** After Wi-Fi associates it opens a Socket.IO v4 connection to `ws://<ip>:5000` using the `ip` and `token` saved by `POST /setup/token` |
 | Can the backend call the device? | Over HTTP only from the **same network / VPN / tunnel**. Over the **Socket.IO connection** it can send `device_command` events from anywhere the device can reach it |
 | Does the device have an ID? | Not in any message. The **token is the only identity**: map it to a device record. (The MAC is available in firmware via `esp_read_mac` but not exposed) |
-| Does it send timestamps? | No. It has no RTC and no SNTP |
-| Does it buffer data while offline? | No |
+| Does it send timestamps? | Not in `sensor_data`. It has SNTP time now, but only uses it for CSV rows (local Cairo time, no offset) |
+| Does it buffer data while offline? | Partly: hourly CSV rows in flash (`GET /logs/*`). Nothing is queued for the server link |
 | Does it authenticate? | To the server, weakly: it sends the token in the connection URL over plain `ws://`. Its own HTTP API has no auth |
 
 ### 12.2 Integration options
@@ -803,7 +985,7 @@ Real pump control (the `pump_on` command is only logged by the firmware), device
 | Option | How | Pros | Cons |
 |---|---|---|---|
 | **A. Mobile app as gateway** (works today) | App polls `GET /data` on the LAN and uploads to your API | No firmware change | Data only flows while the phone is nearby; no history when the app is closed |
-| **B. Device Socket.IO link** ✅ (target for the prototype) | Device connects to the server with the provisioned token and IP. The server sends `push_sensor_val`, the device answers with `sensor_data` | Remote, works anywhere the device has internet, no phone needed | Telemetry only on request; `pump_on` is log-only; no acks or timestamps; plain `ws://` |
+| **B. Device Socket.IO link** ✅ (target for the prototype) | Device connects to the server with the provisioned token and IP. The server sends `push_sensor_val`, the device answers with `sensor_data` | Remote, works anywhere the device has internet, no phone needed | Telemetry only on request; `start_watering` has no limits or ack; CSV upload does not work with a stock Socket.IO server; no timestamps; plain `ws://` |
 | **C. Local gateway** 💡 | A Raspberry Pi or home hub polls devices and forwards | Reliable ingestion | Extra hardware |
 
 Option B is the target for the showcase. Because telemetry is request-driven, **the backend owns the sampling schedule**. Plan the backend so that A and B can both feed the same ingestion path.
@@ -829,12 +1011,13 @@ Ingestion rules:
 - Store **raw** values as received, and compute percentages at read time from per-device calibration data. Then you can fix conversions retroactively.
 - Reject out-of-range data: `0 <= raw <= 4095`.
 - Use server-side or gateway time for `ts` (the device has none), and store an ingestion time separately.
-- Map the `sensor_data` event 1:1 onto this contract: `device_id` from the token, `ts` from the receive time.
+- Map the `sensor_data` event 1:1 onto this contract: `device_id` from the token, `ts` from the receive time. Remember that `sensor_data` carries **raw** `soil` / `tank` while `GET /data` returns **percent**. Convert in one place.
+- To fill gaps or backfill, pull the device's own CSV (`GET /logs/metrics`, one row per hour). Its timestamps are **local Cairo time**: convert them to UTC, and discard `1970` rows ([§7.4](#74-csv-logging-to-flash)).
 - Expect duplicate or irregular samples, because sampling is driven by whoever sends `push_sensor_val` or polls `/data`.
 
 ### 12.4 Data you will want to model
 
-`devices` (id, owner, name, plant profile, calibration), `readings` (device_id, ts, the five signals, errors), `irrigation_events` (device_id, ts, duration, trigger: manual/auto/AI, result), `alerts` (tank low, soil dry, sensor failure, device offline).
+`devices` (id, owner, name, plant profile, calibration), `readings` (device_id, ts, the five signals, errors), `irrigation_events` (device_id, ts, duration, trigger: manual/auto/AI, result), `alerts` (tank low, soil dry, sensor failure, device offline). Note that the device also **waters by itself once an hour** ([§7.5](#75-automatic-irrigation-and-alarm-rule)) and tells the server nothing: ingest `log_watering.csv` to learn about those runs.
 
 ### 12.5 Security expectations
 
@@ -848,7 +1031,8 @@ Your server must:
 2. Read `token` from the connect query string and map it to a device. To reject a device, refuse the connection (the device will not notice, see [§8.6](#86-socketio-server-link-websocket)).
 3. Handle the `sensor_data` event: stamp it with server time, store raw values and map `-1` to `null`.
 4. **Emit `device_command` with `{"action":"push_sensor_val"}` on a schedule** (5 s or slower). The device does not push by itself.
-5. Treat `pump_on` as not functional yet.
+5. To water, emit `{"action":"start_watering","duration":<seconds>}`. **Validate and cap `duration` on the server** (for example 1 to 10 s): the device enforces no limit, it crashes if the field is missing, and it blocks while pumping. Do **not** send `save_plant_data` (it crashes the device).
+6. Do not rely on `push_sensor_log` / `push_watering_log`. A stock Socket.IO server drops their raw binary frames ([§8.6](#86-socketio-server-link-websocket)).
 
 A minimal reference server (`pip install python-socketio aiohttp`, then `python server.py`):
 
@@ -896,7 +1080,7 @@ app.on_startup.append(on_start)
 web.run_app(app, port=5000, print=None)
 ```
 
-> Tested with `python-socketio` 5.18, `python-engineio` 4.15 and `aiohttp` 3.14 against a raw-WebSocket script that follows the logic of `ws.c`. A valid token received `sensor_data` every 5 s. A wrong token was refused with a `44` packet. Not yet tested against a real device.
+> Tested with `python-socketio` 5.18, `python-engineio` 4.15 and `aiohttp` 3.14 against a raw-WebSocket script that follows the logic of `ws.c`. A valid token received `sensor_data` every 5 s. A wrong token was refused with a `44` packet. A raw binary frame (as sent by the log commands) was rejected with a `ValueError` and dropped. The stub was written for snapshot 2 and was **not** re-tested against the new commands or a real device.
 
 ---
 
@@ -904,19 +1088,19 @@ web.run_app(app, port=5000, print=None)
 
 ### 13.1 What the device gives you
 
-A **snapshot** of 5 signals per request (HTTP `GET /data`, or the Socket.IO `sensor_data` event after a `push_sensor_val` command). There is **no** on-device history, timestamps or irrigation log. All time-series data has to be created by whoever requests the readings (backend scheduler, mobile or gateway) and stored by the backend.
+A **snapshot** of 5 signals per request (HTTP `GET /data`, or the Socket.IO `sensor_data` event after a `push_sensor_val` command). The device also keeps **hourly CSV logs** of readings and a CSV of every pump run in flash ([§7.4](#74-csv-logging-to-flash)). They carry local timestamps and use uncalibrated formulas, and they are the only on-device history. For anything finer than hourly, whoever requests the readings (backend scheduler, mobile or gateway) must create and store the time series.
 
 | Signal | Quality notes for modeling |
 |---|---|
 | `temp`, `humi` | DHT11: coarse (1 unit resolution), ±2 °C / ±5 %RH. Good for trends, weak for fine thresholds. Fails in pairs |
-| `soil` | Raw, uncalibrated, per-sensor. Needs dry/wet calibration. Sensor drift and corrosion (if resistive) are likely over weeks |
-| `lamp` | Raw light divider value; useful as a day/night and shading proxy, not lux |
-| `tank` | Raw level. Useful as a **safety interlock** and for predicting refill time |
+| `soil` | Percent over HTTP (calibrated, but the dry end is fixed at raw 4095), raw over the server link, a third formula in the CSV. Per-sensor; drift and corrosion (if resistive) are likely over weeks |
+| `lamp` | Raw light divider value; useful as a day/night and shading proxy, not lux (the dashboard's PPFD is a rough estimate) |
+| `tank` | Percent over HTTP, raw over the server link; **direction unresolved** ([§7.3](#73-the-same-reading-different-meanings)). Useful as a safety interlock and for predicting refill time once the direction is confirmed |
 | all | 12-bit ADC, no `esp_adc_cali`, noisy. Apply median or EMA smoothing |
 
 ### 13.2 Collecting training data today
 
-If the device is connected to your backend, collect through the server link: have a scheduler emit `push_sensor_val` and store every `sensor_data` ([§12.6](#126-backend-checklist-and-reference-stub)). The logger below is for a device on your own LAN:
+If the device is connected to your backend, collect through the server link: have a scheduler emit `push_sensor_val` and store every `sensor_data` ([§12.6](#126-backend-checklist-and-reference-stub)). To backfill history, download the device CSVs (`GET /logs/metrics`, `GET /logs/watering`). The logger below is for a device on your own LAN (over HTTP, `soil` and `tank` are percentages):
 
 ```python
 #!/usr/bin/env python3
@@ -951,7 +1135,9 @@ Preprocessing checklist:
 - Replace `-1` with `NaN`; do not impute it as a real reading.
 - Keep raw values; normalize per device using calibration.
 - Resample to a fixed grid (for example 1 min) and flag gaps.
-- Note that **watering events are not recorded** by the device, so labels (what the user did) must come from the app or backend. A model cannot learn irrigation response without them.
+- Watering events **are** recorded now (`log_watering.csv`: time, seconds, *estimated* litres), but not what triggered them (hourly rule or server command). Trigger labels must come from the backend.
+- CSV hygiene: convert local Cairo time to UTC, drop `1970` rows, and treat `soil(%)` of about `100.02` and `tank(%)` of about `-0.02` as read errors (raw was `-1`).
+- Do not train on `tank` until its direction is confirmed.
 
 ### 13.3 Suggested use cases
 
@@ -962,12 +1148,17 @@ Preprocessing checklist:
 
 ### 13.4 How AI should (and should not) control the pump 💡
 
-The `pump_on` command already exists in the protocol, but the firmware only logs it: no relay drive, no duration, no `pump_off`, no acknowledgement. Once it is real, follow this split:
+What exists on the device today:
 
-- **Cloud AI recommends** (for example "target soil 45 %, water 4 s now"), and sends **setpoints or commands** through the backend.
-- **The device enforces safety locally**, regardless of any command: tank-empty interlock, maximum run time per event, minimum cooldown between events, and a daily cap. A model bug or lost connection must never be able to flood the plant or run the pump dry.
-- Provide a **rule-based baseline** first (hysteresis on soil %, for example: water if soil < low threshold AND tank OK AND cooldown elapsed). Any ML model should be measured against it.
-- Keep the loop **observable**: every command and its result must be logged as an `irrigation_event` for later training.
+- **An on-device baseline rule** ([§7.5](#75-automatic-irrigation-and-alarm-rule)): once an hour, if raw soil `>= 3000` and raw tank `> 1228`, water for 3 s; if raw tank `< 1228`, sound an alarm. The thresholds are hard-coded and the tank direction is unresolved. Any AI recommendation should be measured against this rule.
+- **A remote command**: `start_watering` with `duration` seconds over the Socket.IO link. It has no limits, no tank check and no acknowledgement, and it blocks the connection while the pump runs.
+- **A record of every run** in `log_watering.csv` (duration and estimated litres).
+
+Follow this split:
+
+- **Cloud AI recommends** (for example "water 4 s now"), and the backend validates the request and sends the command.
+- **The backend enforces the safety limits for now**, because the device does not: cap the duration, set a minimum interval between runs and a daily cap, and refuse to water when the tank is empty (once the tank direction is confirmed). Firmware should later enforce the same limits locally, so that a model bug or a lost connection can never flood the plant or run the pump dry.
+- Keep the loop **observable**: log every command and match it against the device's own watering log.
 
 ---
 
@@ -975,9 +1166,9 @@ The `pump_on` command already exists in the protocol, but the firmware only logs
 
 ### 14.1 Prerequisites
 
-- **ESP-IDF 6.1** (the version pinned in `dependencies.lock`; 5.3 is the minimum, because of `hd44780`).
+- **ESP-IDF 6.1** (the version pinned in `dependencies.lock`).
 - A USB cable and an ESP32 board with **4 MB** flash. The repo's editor config uses `/dev/ttyUSB0`.
-- Internet access on first build: the IDF Component Manager downloads `cjson`, `dht`, `hd44780`, `esp_websocket_client` and the other components listed in `idf_component.yml`.
+- Internet access on first build: the IDF Component Manager downloads `cjson`, `dht`, `esp_websocket_client`, `mdns` and the other components listed in `idf_component.yml`.
 
 ### 14.2 Configure (required: `sdkconfig` is git-ignored)
 
@@ -992,7 +1183,7 @@ In `menuconfig` set:
 - **Partition Table -> Partition Table -> Custom partition table CSV**, filename `partitions.csv`
 - **Serial flasher config -> Flash size -> 4 MB**
 
-Without the custom table, the `data_r` partition does not exist and the device **aborts at boot** (`mounting in r mode failed`).
+Without the custom table, the `data_r` and `data_rw` partitions do not exist and the device **aborts at boot** (`mounting in r mode failed`). On the first boot the `/data` partition is formatted automatically.
 
 ### 14.3 Build, flash, monitor
 
@@ -1021,11 +1212,11 @@ idf.py -p /dev/ttyUSB0 erase-flash
 idf.py -p /dev/ttyUSB0 flash
 ```
 
-After the reset, the device boots in setup mode (`<O>` and `192.168.1.1` on the LCD). This also removes the saved backend `token` and `ip`, so provision them again. For a wrong Wi-Fi password you may not need this: the device should fall back to the SoftAP by itself after 5 failed retries (not verified on hardware).
+After the reset, the device boots in setup mode (the `LiveLeaf Setup` network is visible). This also removes the saved backend `token` and `ip`, the soil and tank calibration and the plant settings, so provision and calibrate again. To clear the CSV logs, erase the `data_rw` partition the same way (`--partition-name data_rw`); it should be formatted again on the next boot. For a wrong Wi-Fi password you may not need this: the device should fall back to the SoftAP by itself after 5 failed retries (not verified on hardware).
 
 ### 14.6 Serial log tags
 
-`MAIN APP`, `FATFS`, `NVS Storage`, `wifi`, `wifi_ap`, `WIFI STA`, `Server App`, `Web_Controller`, `LIVELEAF_WS`, `ADC_MANAGER`, `DHT11`, `LDR`, `SOIL_SENSOR`, `WATER_LEVEL`. Filter with `idf.py monitor` or `esp_log_level_set`.
+`MAIN APP`, `FATFS`, `NVS Storage`, `wifi`, `wifi_ap`, `WIFI STA`, `Server App`, `Web_Controller`, `LIVELEAF_WS`, `NO-LCD` (the stubbed LCD output), `WATER_PUMP`, `NTP`, `ADC_MANAGER`, `DHT11`, `LDR`, `SOIL_SENSOR`, `WATER_LEVEL`. Filter with `idf.py monitor` or `esp_log_level_set`.
 
 ### 14.7 Testing the server link end to end
 
@@ -1040,19 +1231,30 @@ After the reset, the device boots in setup mode (`<O>` and `192.168.1.1` on the 
 
 3. Reboot the device and watch `idf.py monitor`. With tag `LIVELEAF_WS` you should see, in order: `WebSocket Connected`, `Engine.IO Handshake received...`, then every 5 s `Received Event: [...]` followed by `Pushed telemetry: 42[...]`. Ping lines (`Engine.IO Ping received...`) appear every 25 s.
 4. If nothing connects, check [§15.2](#152-symptoms).
+5. To test the pump (**disconnect the pump or point it at a bucket, and check the relay polarity first**, [§3](#3-hardware-and-pin-map)), emit `{"action":"start_watering","duration":2}` from the stub. You should see `RELAY ON!` and `RELAY OFF!` (plain prints), `Log saved!` (tag `WATER_PUMP`), and a new row in `log_watering.csv`.
 
 ---
 
 ## 15. Troubleshooting and LCD reference
 
-### 15.1 LCD layout
+### 15.1 LCD reference (currently disabled)
+
+The LCD is **disabled in the code**, so no icon, IP or metric appears on the display. The same information is printed to the serial log with tag `NO-LCD`, for example:
+
+```
+TEMP 24.0C K
+HUMI 55.0% K
+SOIL 53.5% !
+```
+
+`K` means the reading passes its placeholder threshold, `!` means out of threshold or a read error (`TEMP ERROR` when the read failed). The thresholds are in [§7.3](#73-the-same-reading-different-meanings).
+
+For reference, this is what the display showed before it was stubbed out (useful if you re-enable it, [§3](#3-hardware-and-pin-map)):
 
 ```
 Row 0:  [icon 3 chars][metric text, cols 3-14][flag, col 15]
 Row 1:  IP address  OR  log / status message
 ```
-
-Example row 0: `<->TEMP 24.0C  K`
 
 | Icon | Meaning |
 |---|---|
@@ -1061,79 +1263,100 @@ Example row 0: `<->TEMP 24.0C  K`
 | `<O>` | SoftAP active: **setup mode** (row 1: `192.168.1.1`) |
 | `<!>` | Wi-Fi off, or AP without an IP (row 1: `AP Error..`) |
 
-Flag at column 15: `K` = reading passes its placeholder threshold; `!` = out of threshold **or read error** (the metric text shows `ERROR`).
-
 ### 15.2 Symptoms
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Reboot loop, log says `mounting in r mode failed` | `data_r` partition missing or not flashed (custom partition table not selected) | Set the custom partition table in menuconfig, rebuild, flash |
-| Blank or garbled LCD | Contrast pot, 5 V supply, or wrong LCD pin mapping | Re-check wiring vs. [§3](#3-hardware-and-pin-map) |
+| LCD stays blank | Expected: the LCD is disabled in the code | Use the serial log, or re-enable the LCD ([§3](#3-hardware-and-pin-map)) |
 | No `LiveLeaf Setup` network | Device already provisioned (`wifi_setup=1`) | Factory reset ([§14.5](#145-factory-reset--re-provisioning)) |
 | Joined the AP but no page | No captive portal | Open `http://192.168.1.1/` manually, disable mobile data |
 | Phone cannot join the AP | AP requires PMF (802.11w) | Use a newer device; check the password `liveleaf` |
-| Stuck on `<?>` / `Conn Fail/Wait..` after setup | Wrong credentials, 5 GHz-only or open network, weak signal | Wait for the SoftAP fallback (`<O>`, `192.168.1.1`), then re-submit credentials and reboot. If it never falls back, factory reset ([§14.5](#145-factory-reset--re-provisioning)) |
-| Cannot find the device on the LAN | Dynamic IP, no mDNS | Read the IP from the LCD or router; set a DHCP reservation |
+| Cannot reach the device after provisioning | Wrong credentials, 5 GHz-only or open network, weak signal | Wait for the SoftAP fallback (the `LiveLeaf Setup` network reappears), re-submit credentials and reboot. If it never falls back, factory reset ([§14.5](#145-factory-reset--re-provisioning)) |
+| Cannot find the device on the LAN | mDNS blocked, or the IP changed | Try `liveleaf.local`, read the IP from the serial log (`got ip:`) or the router, set a DHCP reservation |
 | `temp` and `humi` are `-1` | DHT11 wiring/pull-up, or polling faster than about 1 Hz | Check GPIO4 and the pull-up; poll every 3 s or slower |
-| `soil` / `lamp` / `tank` are `-1` | ADC not initialized or driver error | Check the log for `ADC_MANAGER` errors |
+| `soil` / `lamp` / `tank` are `-1` | **Setup-mode boot** (ADC not initialised), or a driver error | Provision Wi-Fi and reboot into STA mode; check the log for `ADC_MANAGER` errors |
 | A raw value is stuck at `4095` or `0` | Floating pin or disconnected sensor | Check wiring and sensor power |
-| Random resets under load | Status-task stack (2 KB) is tight for float formatting | Increase the stack in `start_app()` (for example 4096) |
-| About 10 s pass at boot before Wi-Fi starts | Expected: every LCD log line blocks 2 s | None. Remove the `vTaskDelay` in `lcd_print_log()` if it matters |
+| Resets about 10 s after boot or at the hourly tick | The logging task's 2 KB stack is too small for file I/O | Increase the stack in `start_app()` (4096 or more) |
+| `app_main` is busy for about 30 s, CSV rows are dated 1970 | SNTP cannot reach `pool.ntp.org` (no internet, or UDP 123 blocked) | Fix connectivity. The clock stays at 1970 until it syncs |
 | No `WebSocket Connected` in the log | `ip`/`token` never saved (check the `/setup/token` response), no reboot after saving, backend not reachable on port 5000 (firewall), or the server is not Socket.IO v4 | Re-run `POST /setup/token`, reboot, test with the reference stub |
 | Connected, but no telemetry | The server never sends `push_sensor_val` (the device does not push by itself), or it rejected the token with `44` | Emit the command on a schedule; check the server-side token check |
-| `pump_on` arrives but the pump does not run | Expected: the firmware only logs it | See [§16](#16-known-issues-and-technical-debt) item 1 |
+| The pump runs from boot or never stops | The relay module is **active-low** but the code is active-high | Check polarity with the pump disconnected ([§3](#3-hardware-and-pin-map)) |
+| `GET /action/watering` returns HTML and the pump stays idle | The route is mis-wired | Use the Socket.IO `start_watering` command ([§8.9](#89-watering-over-http-mis-wired)) |
+| `/calibrate/...` returns `500 calibrate again` | Setup-mode boot (ADC not initialised) | Reboot into STA mode |
+| `/logs/metrics` returns `500 Failed to open HTML file` | No log file yet (before the first hourly row, or a setup-mode boot) | Wait about 10 s after a STA boot |
+| The device resets when the server sends `save_plant_data`, or `start_watering` without `duration` | Double free / NULL dereference in `ws.c` | Do not send those ([§8.6](#86-socketio-server-link-websocket)) |
+| Tank shows 0 % or 100 % all the time | Tank direction conflict, or a wrong `tank` calibration | Bench-test raw values with an empty and a full tank ([§7.3](#73-the-same-reading-different-meanings)) |
 
 ---
 
 ## 16. Known issues and technical debt
 
-This is a prototype for showcase, so this list is a **status and handover list**, not a defect list for production. Items marked 🚧 are expected to land later. File references are relative to `main/`.
+This is a prototype for showcase, so this list is a **status and handover list**, not a defect list for production. Items marked 🚧 are expected to land later. ⚠️ marks things that can crash the device or harm the plant or the hardware. File references are relative to `main/`.
 
-**Functional gaps**
+**Hardware and plant safety (check first)**
 
-1. 🚧 **Automatic irrigation is not wired.** `relay_init()` / `start_watering()` are commented out in `app/main_app.c`; there is no control loop. The server's `pump_on` command is received but only logged.
-2. **`/setup/token` and the server link landed with rough edges.** `setup_cloud_credentials` is a copy of the Wi-Fi handler (variables still named `ssid_input` / `pwd_input`, error text "Missing SSID or password", same fall-through bug). Both HTML pages declare the `url` input with `minlength="256" maxlength="256"` (copied from the token field). Both forms are headed "Wifi Station Settings", and the token input uses `type="token"` (not a valid input type) in `setup.html`.
-3. 🟡 **The new Wi-Fi fallback is unverified.** After 5 failed retries `sta.c` calls `wifi_ap_setup()` from inside the Wi-Fi event handler. That runs `esp_netif_create_default_wifi_ap()` and `esp_wifi_init()` again while Wi-Fi is already initialized, on the event-loop task stack, so it may return an error or misbehave. Test on hardware. `wifi_setup` stays `1`, so every reboot retries STA first. `wifi_sta_connect()` still returns `ESP_OK` on failure.
-4. **A mid-session Wi-Fi drop can strand the device in setup mode.** The disconnect handler retries 5 times (the counter resets on `GOT_IP`) and then calls `wifi_ap_setup()`; nothing ever returns the device to STA short of a reboot. This is a side effect of the new fallback (item 3).
-5. 🚧 **No device ID, firmware version or timestamp** in any API or message. The token is the only identity ([§12](#12-integration-guide-backend)).
+1. ⚠️ **Relay polarity is unverified.** `devices/water_pump.c` drives GPIO26 push-pull with `RELAY_ON 1` and `RELAY_OFF 0` (active-high), while the comment says "active low". Most relay modules are active-low; with one, the pump would run whenever the pin is low, starting at `relay_init()`. Verify on the bench with the pump disconnected.
+2. ⚠️ **Manual and remote watering have no safety limits.** The Socket.IO `start_watering` command has no maximum duration, no tank check and no cooldown. `start_watering()` has no mutex, so it can overlap the hourly rule.
+3. ⚠️ **The tank direction is contradictory** ([§7.3](#73-the-same-reading-different-meanings)): the alarm, the watering interlock, the CSV and the serial flag use one direction; `GET /data` uses the opposite. The interlock may be inverted.
+4. A tank read error (`-1`) counts as "low" and triggers the alarm.
 
-**Correctness bugs**
+**Crashes and memory bugs**
 
-6. **`setup_wifi_handle` and `setup_cloud_credentials` error paths fall through** to the success response (`webserver/controller.c`).
-7. **No length validation** on `ssid` / `pwd`: values over 31 / 63 bytes overflow stack buffers in `wifi/sta.c` at next boot. `token` / `url` have no limit beyond the 2048-byte body; `ws.c` truncates the URL at 511 bytes and sizes stack arrays from the stored lengths.
-8. **LCD vs. dashboard disagree** on LAMP and TANK direction ([§7.3](#73-known-inconsistency-you-must-account-for)); OK thresholds are placeholders.
-9. `start_app()` calls `lcd_print_log(lcd, ...)` **before** checking `lcd == NULL` (`app/main_app.c`).
-10. `wifi_sta_connect()` blocks `app_main`, so the HTTP server is unavailable while connecting.
-11. `statues_updater` stack is 2048 bytes, which is tight when formatting floats.
+5. ⚠️ **`save_plant_data` double free.** `handle_plant_set_info_ws()` calls `cJSON_Delete()` on a child node of the parsed message, and the caller then deletes the whole tree (`webserver/ws.c`).
+6. ⚠️ **`start_watering` without `duration` crashes**: `event_duration->valuedouble` is read without a NULL check. The cast also truncates fractional seconds (`(int)x * 1000`).
+7. `start_watering_handle` (HTTP, not wired): its `cleanup:` label runs on **every** call, so it frees `root` twice each time (`cJSON_Delete` then `cJSON_free`), and when `duration` is missing it still calls `start_watering()` with an uninitialised value (`webserver/controller.c`).
+8. **No length validation** on `ssid` / `pwd`: values over 31 / 63 bytes overflow stack buffers in `wifi/sta.c` at next boot. `token` / `url` have no limit beyond the 2048-byte body; `ws.c` truncates the URL at 511 bytes.
+9. `ws.c` sizes a stack array from the stored `token` length without checking for `-1` (only `ip` is checked). Safe only because `/setup/token` writes both keys together.
+10. ⚠️ **The logging task has a 2048-byte stack** but now does `fopen`, `fprintf`, `strftime`, the alarm and the pump run. Overflow is likely.
+
+**Functional gaps and inconsistencies**
+
+11. 🟡 **Automatic irrigation is hidden inside the CSV function** (`write_metrics_logs()`). If the log file cannot be opened, the function returns early and the rule is skipped. Thresholds are hard-coded.
+12. 🟡 **Saved plant settings are never used.** `/action/plant/info/pull` and `save_plant_data` store `h_soil`, `l_soil`, `h_temp`, `l_temp`, `h_humi`, `l_humi` and `interval`, but nothing reads them. The HTTP handler also skips `commit_nvs()`.
+13. 🟡 **`GET /action/watering` is mis-wired** to `starting_page_handle`, so there is no HTTP pump control.
+14. **In a setup-mode boot `start_app()` is not called**, so the ADC, relay, LEDs, buzzer and logging task are off: `/data` returns `-1`, calibration returns `500`.
+15. **`soil` and `tank` differ across interfaces**: percent over HTTP, raw over the server link, a third formula in the CSV.
+16. **CSV logs:** hard-coded Cairo time zone and no offset; `1970` timestamps when SNTP fails; the first row can precede the sync; error values leak into the `%` columns; `amount(L)` is a guess (`0.6 L/s`); no rotation or delete route.
+17. **CSV upload over Socket.IO does not work** with a stock server (raw binary frames, [§8.6](#86-socketio-server-link-websocket)).
+18. 🚧 **No device ID, firmware version or UTC timestamp** in any API or message. The token is the only identity.
+19. **The LCD is disabled** (stubbed, `hd44780` removed). Nothing on the device shows Wi-Fi or server-link state. Discovery relies on mDNS, whose hostname is the same on every device.
+20. **OTA is gone:** one 2 MB `factory` slot, `otadata` unused.
+
+**Wi-Fi and server link**
+
+21. 🟡 **The Wi-Fi fallback is unverified.** After 5 failed retries `sta.c` calls `wifi_ap_setup()` from the Wi-Fi event handler, which re-runs `esp_wifi_init()` and `esp_netif_create_default_wifi_ap()` while Wi-Fi is already initialised, on the event-loop stack. Test on hardware. `wifi_sta_connect()` still returns `ESP_OK` on failure.
+22. **A mid-session Wi-Fi drop can strand the device in setup mode.** The handler retries 5 times (the counter resets on `GOT_IP`) and then calls `wifi_ap_setup()`. Nothing returns the device to STA short of a reboot.
+23. **`app_websocket_start()` runs on every `WIFI_EVENT_STA_CONNECTED`** and never destroys the previous client. It also leaks an NVS handle and runs before DHCP assigns an IP.
+24. **Telemetry is request-only; `ws://`, port 5000 and path are hard-coded**; the token is in the query string without URL-encoding.
+25. **The WebSocket callback blocks**: sensor reads, file streaming and the whole pump run happen there, and `esp_websocket_client_send_text(..., portMAX_DELAY)` can wait forever. Pings go unanswered meanwhile.
+26. The opcode filter accepts `0x09` (WebSocket Ping) where the continuation opcode (`0x00`) was probably intended, and fragmented incoming messages are not reassembled.
+27. A server that rejects the token (`44...`) is not detected by the device.
+28. `wifi_sta_connect()` blocks `app_main`; `print_time()` blocks it for up to about 30 s without internet; `start_mdns()` aborts the boot on error.
+29. **`setup_wifi_handle`, `setup_cloud_credentials` and `plant_set_info_handle` error paths fall through** to the success response (`webserver/controller.c`).
+
+**Web pages**
+
+30. **The calibration buttons are broken.** `calibrate()` in `setup.html` and `dashboard.html` uses `body` and `resultTagId`, which are not defined in its scope, so the browser throws before sending. It also sets a body on a GET request.
+31. `type="token"` is not a valid input type; the three result lines share the id `auth_respond`, so only the first one is updated; the dashboard prints the percentages unrounded; the PPFD estimate uses assumed constants (10 kΩ divider, a fixed lux-to-PPFD factor).
+32. Copy-pasted error texts: `Missing SSID or password` for token errors and `Failed to open HTML file` for missing CSV files.
 
 **Security (accepted prototype shortcuts)**
 
-12. HTTP only, no authentication, CORS `*` on `/data`; anyone on the LAN can re-provision Wi-Fi via `POST /setup/wifi` or overwrite the backend token and IP via `POST /setup/token`.
-13. Wi-Fi password and backend token stored in **plaintext** in NVS (NVS encryption is not enabled). The server link uses plain `ws://` with the token in the URL.
-14. Default AP password `liveleaf` is hard-coded and identical on every device.
-
-**Server link and other changes in snapshot 2**
-
-15. **`app_websocket_start()` runs on every `WIFI_EVENT_STA_CONNECTED`** and never destroys the previous client, so each Wi-Fi reconnect can leave another client running. It also opens an NVS handle and never closes it, and it runs before DHCP assigns an IP, so the first attempt can fail until the library's auto-reconnect retries.
-16. **`pump_on` only logs**, `pump_off` is commented out, and there is no duration, ack or error event.
-17. **No periodic telemetry.** `push_sensor_data()` runs only in response to `push_sensor_val`.
-18. **Hard-coded** `ws://`, port 5000 and path; the token is placed in the query string without URL-encoding.
-19. `token` length is used for a variable-length stack array without checking for `-1` (only `ip` is checked). It is safe only because `/setup/token` writes both keys together.
-20. The opcode filter accepts `0x09` (WebSocket Ping) where the continuation opcode (`0x00`) was probably intended, and fragmented messages are not reassembled.
-21. Sensor reads and a blocking `esp_websocket_client_send_text(..., portMAX_DELAY)` run inside the WebSocket event callback.
-22. A server that rejects the token (`44...`) is not detected by the device, and nothing on the LCD shows the server-link status.
-23. **`lcd_print_log()` now blocks 2 s per call.** Boot is about 8 s longer, and while Wi-Fi is down the status line adds 2 s to every LCD cycle.
-24. The dashboard labels the light tile **"Lux"**, but the value is still a percentage computed from the raw ADC reading.
+33. HTTP only, no authentication, CORS `*` on `/data`. Anyone on the LAN can re-provision Wi-Fi, overwrite the backend token and IP, or **recalibrate through state-changing GET requests**.
+34. The Wi-Fi password and backend token are stored in **plaintext** in NVS. The server link uses plain `ws://` with the token in the URL.
+35. The default AP password `liveleaf` is hard-coded and identical on every device.
 
 **Housekeeping**
 
-25. Unused requirements/dependencies: `openthread`, `esp_driver_ledc`, `esp_timer`, `esp_rom`, `dns_server`, and `vgerwen/lcd1602`.
-26. `*_init()` declared but not defined in `ldr.h`, `soil_sensor.h`, `water_level.h`.
-27. `routes.h` has no include guard; `controler.h` is misspelled; `start_setup_server()` is a misleading name.
-28. `.vscode/settings.json` contains **machine-specific absolute paths** (home directory, clangd path, build dir). Adapt locally and avoid committing personal paths.
-29. `read_nvs_int()` logs the pointer instead of the value; `lcd_print_value` relies on passing `"%%"` as a `%1.1s` argument to print a single `%`.
-30. No license file or tests in the repository. The DHT/ADC code has no unit or host tests.
-31. This README was written from a **static read of the source**; the project was not compiled or flashed while documenting it. The Socket.IO handshake was checked only against an emulation of `ws.c` and a Socket.IO server, not on a real device.
+36. Unused requirements and dependencies: `esp_driver_ledc`, `dns_server`, `vgerwen/lcd1602`.
+37. `*_init()` declared but not defined in `ldr.h`, `soil_sensor.h`, `water_level.h`.
+38. `routes.h` has no include guard; `controler.h` is misspelled; `start_setup_server()` is a misleading name; `statues_updater` is misspelled.
+39. `main_app.c` defines `ADC_MAX`, `SOIL_WET_DEFAULT` and `TANK_FULL_DEFAULT` twice and has an unused `clamp_percent()`. `devices/lcd.c` is mostly commented-out code.
+40. `.vscode/settings.json` contains **machine-specific absolute paths** (home directory, clangd path, build dir). Adapt locally and avoid committing personal paths.
+41. `read_nvs_int()` logs the pointer instead of the value.
+42. No license file or tests in the repository.
+43. This README was written from a **static read of the source**; the project was not compiled or flashed while documenting it. The Socket.IO handshake and the binary-frame behavior were checked only against an emulation of `ws.c` and a `python-socketio` server, not on a real device.
 
 ---
 
@@ -1143,42 +1366,50 @@ This is a prototype for showcase, so this list is a **status and handover list**
 
 **Firmware priorities**
 
-1. Fix the `/setup/wifi` and `/setup/token` error paths and add input validation (§16 items 6-7).
-2. Add `relay_init()` at boot and an **irrigation controller task** with safety interlocks (tank empty, max run time, cooldown, daily cap).
-3. Add `GET /info` and a device identity (and include it in `sensor_data`).
-4. Add SNTP (needs Wi-Fi) so any future push or log can be timestamped.
-5. Verify the new Wi-Fi fallback on hardware, make it retry STA periodically instead of staying in the SoftAP until reboot (§16 item 4), and add a physical reset button (long-press to clear NVS).
-6. Make `pump_on` real (relay init, non-blocking run, `pump_off`, duration, ack event) and decide between request-driven and periodic telemetry.
-7. Optional: mDNS (`liveleaf-<id>.local`), OTA (partitions already exist), TLS/auth on the local API, `wss://` and a token in an auth payload instead of the URL, fix the server-link issues in §16 items 15-22.
+1. **Verify the relay polarity and wiring** on the bench, and fix the misleading comment (§16 item 1).
+2. **Fix the crashes**: `save_plant_data`, `start_watering` without `duration`, the logging-task stack, and the error-path fall-throughs plus input validation (§16 items 5-10, 29).
+3. **Add a firmware safety layer for the pump**: a pump task (not the WebSocket callback), maximum duration, tank interlock, cooldown, daily cap, a mutex, and an acknowledgement event.
+4. **Resolve units and direction**: confirm the tank direction by bench test, then use one calibration model and the same units across HTTP, Socket.IO and the CSV (or send raw and percent together).
+5. **Make the irrigation rule a first-class feature**: move it out of the CSV function, read the saved plant settings (thresholds and interval), and decide between request-driven and periodic telemetry.
+6. **Initialise the ADC and relay in setup mode too**, so calibration works before Wi-Fi is configured.
+7. **Verify the Wi-Fi fallback on hardware**, retry STA periodically instead of staying in the SoftAP until reboot, and add a physical reset button (long-press to clear NVS).
+8. **Wrap CSV uploads in Socket.IO events** (or document a server that accepts raw binary frames), and add log rotation or a clear command.
+9. **Add a device identity**: `GET /info`, a per-device mDNS hostname (`liveleaf-<id>`), and a UTC `ts` and `device_id` in `sensor_data`.
+10. Optional: re-enable the LCD (restore the dependency), restore two OTA slots, `wss://` and a token in an auth payload, TLS/auth on the local API.
 
-**Proposed endpoints**
+**Proposed HTTP additions**
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/info` | `{device_id, fw_version, uptime_s, wifi_rssi, wifi_mode}` |
-| POST | `/pump` | `{duration_s}` start a watering run (device enforces limits) |
+| GET | `/info` | `{device_id, fw_version, uptime_s, wifi_rssi, wifi_mode, time_synced}` |
+| POST | `/pump` | `{duration_s}`: start a watering run (replaces the mis-wired `/action/watering`; device enforces limits) |
 | GET | `/pump` | Pump state, last run, cooldown remaining |
-| GET / PUT | `/config` | Soil thresholds, schedule, calibration (dry/wet raw per sensor) |
+| GET / PUT | `/config` | Thresholds, schedule and calibration (a clean replacement for the plant-settings placeholder) |
+| POST | `/calibrate/soil`, `/calibrate/tank` | The same as today, but as POST |
+| DELETE | `/logs/metrics`, `/logs/watering` | Clear the CSV logs |
 | POST | `/system/reboot` | Apply new Wi-Fi settings without a manual power-cycle |
 | POST | `/system/reset` | Factory reset (clear NVS) |
-| GET | `/data` (v2) | Add `ts`, `device_id`, per-field error flags, and calibrated `%` values |
+| GET | `/data` (v2) | Add `ts`, `device_id`, per-field error flags, and both raw and percent values |
 
 **Proposed Socket.IO additions**
 
 | Direction | Event / action | Purpose |
 |---|---|---|
-| device -> server | `sensor_data` (v2) | Add `device_id`, `fw`, `ts` (once SNTP exists) and per-field error flags |
-| server -> device | `pump_on` with `{duration_s}` | Run the pump for a bounded time (device enforces limits) |
-| server -> device | `pump_off`, `set_config` | Stop the pump; push thresholds, schedule and calibration |
+| device -> server | `sensor_data` (v2) | Add `device_id`, `fw`, `ts` (UTC) and per-field error flags; send raw and percent |
 | device -> server | `command_ack` | Result of a command (accepted, rejected and why) |
-| device -> server | `pump_status`, `alert` | Pump started/finished; tank low, sensor failure |
+| device -> server | `pump_status`, `alert` | Pump started/finished, tank low, sensor failure, automatic run |
+| device -> server | `log_chunk` | CSV data wrapped in a Socket.IO event instead of raw binary frames |
+| server -> device | `start_watering` (v2) | Bounded `duration_s`, enforced on the device |
+| server -> device | `set_config` | Push thresholds, schedule and calibration |
 
 **Open questions for the team**
 
-- **Server-link contract (remaining):** `pump_on` parameters and safety limits, ack and error events, request-driven vs. periodic telemetry and its cadence, `wss://` and where the token travels. Who owns the spec?
-- Who owns sensor calibration: firmware (`/config`), backend, or the app?
-- What is the authoritative meaning of `lamp` and `tank` direction (wiring decision)?
-- What are the agreed safety limits for the pump (max seconds per run, cooldown, runs per day)?
+- **Server-link contract (remaining):** acknowledgement and error events, request-driven vs. periodic telemetry and its cadence, log upload framing, `wss://` and where the token travels. Who owns the spec?
+- **Calibration ownership:** the device now stores calibration (`/calibrate/*`, NVS). Is that the model, and should the dry/empty end be calibrated too?
+- **Tank (and light) direction:** what is the authoritative meaning of the raw `tank` and `lamp` values (a wiring decision)?
+- **Pump safety limits:** the agreed maximum seconds per run, cooldown and runs per day, and where they are enforced.
+- **Time standard:** should logs and messages use UTC (recommended) instead of hard-coded Cairo local time?
+- Should the hourly automatic rule stay on the device when the server link is up, or become a server decision?
 
 ---
 
@@ -1187,7 +1418,8 @@ This is a prototype for showcase, so this list is a **status and handover list**
 | Snapshot | Source archive | Summary |
 |---|---|---|
 | 1 | `liveleaf-main.zip` | HTTP-only firmware: setup and dashboard pages, `GET /data`, `POST /setup/wifi`. `setup.html` posted to `/setup/token`, which had no route |
-| 2 | `livelead-esp-main.zip` | See below |
+| 2 | `livelead-esp-main.zip` | Socket.IO server link, `POST /setup/token`, Wi-Fi fallback. See below |
+| 3 | `liveleaf-main_1_.zip` | Pump, calibration, CSV logging, NTP, mDNS, LCD disabled, partition change. See below |
 
 **Changes in snapshot 2**
 
@@ -1199,3 +1431,22 @@ This is a prototype for showcase, so this list is a **status and handover list**
 - **`dashboard.html`**: now contains the Wi-Fi and token forms, and the light tile is labelled "Lux" (value unchanged).
 - **Dependencies**: added `espressif/esp_websocket_client` ^1.8.0 (`dependencies.lock` also bumps the transitive `espp/*` packages to 1.3.11).
 - **Unchanged**: sensors, ADC, pin map, partition table, boot order in `main.c`, `/data`, `/setup/wifi`.
+
+**Changes in snapshot 3**
+
+- **`GET /data` changed (breaking):** `soil` and `tank` are now **calibrated percentages** (floats), no longer raw integers. The Socket.IO `sensor_data` still sends raw values.
+- **Calibration:** new `GET /calibrate/soil` and `GET /calibrate/tank` store the current raw reading in NVS (`soil`, `tank`). Defaults: 2048 (soil wet), 1930 (tank full).
+- **Pump and automatic irrigation:** `relay_init()` is now called from `start_app()`. The relay is a **push-pull, active-high** output (it was open-drain, active-low). `start_watering(int *delay_ms)` takes a duration and logs to `log_watering.csv`. An hourly rule in the logging task waters for 3 s when raw soil is at least 3000 and raw tank is above 1228, and raises a low-tank alarm (yellow LED and `play_alarm()`).
+- **CSV logging:** new read-write `/data` partition (`data_rw`) with `log_metrics.csv` (hourly) and `log_watering.csv`. New routes `GET /logs/metrics` and `GET /logs/watering`.
+- **Time:** new `wifi/ntp.c` (SNTP, `pool.ntp.org`, hard-coded Cairo time zone).
+- **mDNS:** `liveleaf.local`, service `_http._tcp` on port 80 (`espressif/mdns` 1.14.0).
+- **New routes:** `/action/watering` (mis-wired to the page handler) and `POST /action/plant/info/pull` (stored, unused). The server now uses all 10 URI handlers.
+- **Socket.IO commands:** `pump_on` and `pump_off` removed. Added `push_sensor_log`, `push_watering_log` (raw binary CSV frames), `start_watering` and `save_plant_data`.
+- **Boot order:** `start_app()` now runs only in the STA branch, after `wifi_sta_connect()`. `start_mdns()` and `print_time()` run after the Wi-Fi branch, and `print_time()` follows `webserver_register()`.
+- **LCD disabled:** `hd44780` removed from the manifest and CMake; every LCD function is a stub that logs with tag `NO-LCD`. The 2 s delay in `lcd_print_log()` is gone, and the 15 s display cycle is replaced by one metrics dump plus an hourly logging loop.
+- **Buzzer and LEDs:** new `play_alarm()`; `led_yellow_toggle()` replaced by `led_yellow_on()` / `led_yellow_off()`.
+- **Partition table:** `ota_0` replaced by a 2 MB `factory` app; `ota_1` commented out.
+- **Web pages:** the token form is now titled "WebServer and Remote Settings" and the `minlength=256` limit was removed; calibration forms were added (buttons broken); the light tile now shows an estimated PPFD; soil and tank tiles show the firmware's percentages.
+- **Dependencies:** added `espressif/mdns`, removed `jef-sure/hd44780`; `openthread`, `esp_timer` and `esp_rom` removed from the CMake requirements; transitive `espp/*` packages updated to 1.4.2.
+- **Repository:** a copy of this README (the snapshot 2 version) was added at the repository root.
+- **Unchanged:** the ADC and DHT drivers, the pin map, `/setup/wifi`, `/setup/token`, and the Socket.IO handshake.

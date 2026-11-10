@@ -79,25 +79,49 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                     if (cJSON_IsString(event_name) && strcmp(event_name->valuestring, "device_command") == 0) {
                         cJSON *action = cJSON_GetObjectItem(event_data_obj, "action");
                         
+                        // --- الجديد: استخراج الـ req_id ---
+                        cJSON *req_id_obj = cJSON_GetObjectItem(event_data_obj, "req_id");
+                        char *req_id = NULL;
+                        if (cJSON_IsString(req_id_obj)) {
+                            req_id = req_id_obj->valuestring;
+                        }
                         if (cJSON_IsString(action)) {
+                            esp_err_t exec_status = ESP_OK; // متغير لتتبع حالة نجاح الأمر
+
                             if (strcmp(action->valuestring, "push_sensor_val") == 0){
                                 push_sensor_data();
                             }
-                            if (strcmp(action->valuestring, "push_sensor_log") == 0){
-                                push_file_logs_raw("/data/log_metrics.csv");
+                            else if (strcmp(action->valuestring, "push_sensor_log") == 0){
+                                exec_status = push_file_logs_raw("/data/log_metrics.csv");
                             } 
-                            if (strcmp(action->valuestring, "push_watering_log") == 0){
-                                push_file_logs_raw("/data/log_watering.csv");
+                            else if (strcmp(action->valuestring, "push_watering_log") == 0){
+                                exec_status = push_file_logs_raw("/data/log_watering.csv");
                             }
-                            if (strcmp(action->valuestring, "start_watering") == 0){
+                            else if (strcmp(action->valuestring, "start_watering") == 0){
                                 cJSON *event_duration = cJSON_GetObjectItem(event_data_obj, "duration");
-                                int duration = (int)event_duration->valuedouble * 1000;
-                                start_watering(&duration);
+                                if (cJSON_IsNumber(event_duration)) {
+                                    int duration = (int)event_duration->valuedouble * 1000;
+                                    start_watering(&duration);
+                                } else {
+                                    exec_status = ESP_FAIL;
+                                }
                             }
-                            if (strcmp(action->valuestring, "save_plant_data") == 0){
+                            else if (strcmp(action->valuestring, "save_plant_data") == 0){
                                 cJSON *event_data = cJSON_GetObjectItem(event_data_obj, "data");
-                                handle_plant_set_info_ws(event_data);
+                                exec_status = handle_plant_set_info_ws(event_data);
+                            } else {
+                                exec_status = ESP_FAIL; // أمر غير معروف
                             }
+
+                            // --- الجديد: إرسال الرد للسيرفر إذا كان الـ req_id موجود ---
+                            if (req_id != NULL) {
+                                if (exec_status == ESP_OK) {
+                                    send_device_response(req_id, "success");
+                                } else {
+                                    send_device_response(req_id, "failed");
+                                }
+                            }
+                            // -------------------------------------------------------------
                         }
                     }
                     cJSON_Delete(root);
@@ -113,6 +137,32 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             ESP_LOGI(TAG, "WebSocket Disconnected");
             break;
     }
+}
+
+static void send_device_response(const char *req_id, const char *status)
+{
+    if (!esp_websocket_client_is_connected(ws_client) || req_id == NULL) {
+        return;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) return;
+
+    cJSON_AddStringToObject(root, "req_id", req_id);
+    cJSON_AddStringToObject(root, "status", status);
+
+    char *json_str = cJSON_PrintUnformatted(root);
+    if (json_str != NULL) {
+        char payload[256];
+        // تغليف الرد في شكل Socket.IO Event
+        snprintf(payload, sizeof(payload), "42[\"device_response\", %s]", json_str);
+        
+        esp_websocket_client_send_text(ws_client, payload, strlen(payload), portMAX_DELAY);
+        ESP_LOGI(TAG, "Sent device_response: %s", payload);
+        
+        cJSON_free(json_str);
+    }
+    cJSON_Delete(root);
 }
 
 // ---------------------------------------------------------
