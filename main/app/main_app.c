@@ -178,9 +178,12 @@ void statues_updater(void *pvParameters){
     lcd_print_value(lcd, "TANK", ((float)metrics.tank / 4095.0f) * 100.0f, "%%", (metrics.tank > 2048));
 
     vTaskDelay(pdMS_TO_TICKS(5000));
+    int interval = 1;
+    nvs_handle_t handle = open_nvs_handle();
+    read_nvs_int(handle, &interval, "interval");
     while (1) {
         write_metrics_logs();
-        vTaskDelay(pdMS_TO_TICKS(3600 * 1000)); // TODO get interval value from NVS
+        vTaskDelay(pdMS_TO_TICKS(interval * 3600 * 1000)); // (DONE) get interval value from NVS
     }
 }
 
