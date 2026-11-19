@@ -8,7 +8,7 @@
 #include "dht11.h"
 
 #define DHT_GPIO GPIO_NUM_4  // GPIO number for DHT sensor
-#define DHT_TYPE DHT_TYPE_DHT11  // Type of DHT sensor
+#define DHT_TYPE DHT_TYPE_AM2301  // Type of DHT sensor
 
 static const char* TAG = "DHT11";
 
