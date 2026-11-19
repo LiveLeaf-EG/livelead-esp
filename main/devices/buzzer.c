@@ -29,3 +29,9 @@ void play_alarm(void){
     vTaskDelay(pdMS_TO_TICKS(1000));
     gpio_set_level(BUZZER_PIN, 0); // Turn buzzer OFF
 }
+
+void play_reset(void){
+    gpio_set_level(BUZZER_PIN, 1); // Turn buzzer ON
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    gpio_set_level(BUZZER_PIN, 0); // Turn buzzer OFF
+}
