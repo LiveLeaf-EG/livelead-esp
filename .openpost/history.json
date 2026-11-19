@@ -1,0 +1,221 @@
+[
+  {
+    "id": "1794591330649",
+    "timestamp": 1794591330649,
+    "request": {
+      "id": "1794591330635",
+      "name": "New Request",
+      "method": "GET",
+      "url": "liveleaf.local/action/report",
+      "params": [],
+      "headers": [
+        {
+          "key": "Accept",
+          "value": "application/json",
+          "enabled": true
+        },
+        {
+          "key": "Content-Type",
+          "value": "application/json",
+          "enabled": true
+        }
+      ],
+      "body": {
+        "type": "none"
+      },
+      "auth": {
+        "type": "none"
+      },
+      "inheritAuth": true
+    },
+    "response": {
+      "status": 0,
+      "statusText": "Error",
+      "headers": {},
+      "body": "Request failed: Failed to parse URL from liveleaf.local/action/report",
+      "time": 11,
+      "size": 0,
+      "cookies": []
+    }
+  },
+  {
+    "id": "1794591339169",
+    "timestamp": 1794591339169,
+    "request": {
+      "id": "1794591338850",
+      "name": "New Request",
+      "method": "GET",
+      "url": "http://liveleaf.local/action/report",
+      "params": [],
+      "headers": [
+        {
+          "key": "Accept",
+          "value": "application/json",
+          "enabled": true
+        },
+        {
+          "key": "Content-Type",
+          "value": "application/json",
+          "enabled": true
+        }
+      ],
+      "body": {
+        "type": "none"
+      },
+      "auth": {
+        "type": "none"
+      },
+      "inheritAuth": true
+    },
+    "response": {
+      "status": 200,
+      "statusText": "OK",
+      "headers": {
+        "accept-ranges": "bytes",
+        "cache-control": "no-cache,no-store",
+        "connection": "close",
+        "content-length": "5281",
+        "content-type": "text/html; charset=iso-8859-1",
+        "server": "Mini web server 1.0 ZTE corp 2005."
+      },
+      "body": "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\"\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\"><html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<META HTTP-EQUIV=\"pragma\" CONTENT=\"no-cache\">\n<META HTTP-EQUIV=\"Cache-Control\" CONTENT=\"no-cache, must-revalidate\">\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=iso-8859-1\" />\n<title>&#90;&#88;&#72;&#78;&#32;&#72;&#49;&#48;&#56;&#78;&#32;&#86;&#50;&#46;&#53;</title>\n<LINK REL=\"stylesheet\" HREF=\"css/login.css\" TYPE=\"text/css\" />\n<LINK REL=\"stylesheet\" HREF=\"css/styleen.css\" TYPE=\"text/css\" />\n<script>\n\nfunction getObj(id)\n{\nreturn(document.getElementById(id));\n}\nvar SetTFlag = 0;\nvar maxtime;\nvar interval;\nfunction setTime()\n{\nif(window.name>=60 || window.name<0 || window.name==\"\")\n{\nmaxtime = Math.min(60, 0 + 60 - 451706);\n}\nelse\n{\nmaxtime = window.name;\n}\nif(maxtime>=0)\n{\nseconds = maxtime;\ngetObj(\"time\").innerHTML=seconds+\" secs\";\nif (maxtime == 0)\n{\nsetDisable();\nSetTFlag =0;\nwindow.name=\"\";\nif(interval)\n{\nclearInterval(interval);\ninterval = 0;\n}\n}\nelse\n{\n--maxtime;\nSetTFlag = 1;\nwindow.name = maxtime;\n}\n}\n}\nfunction setinner(type)\n{\nif (SetTFlag ==0)\n{\ngetObj(\"myLayer\").style.visibility = type ;\n}\n}\nfunction Transfer_meaning(id,value)\n{\ngetObj(id).value=value;\n}\nfunction ChangeLang()\n{\nvar lang = \"English\";\ngetObj(\"_lang\").disabled = false;\ngetObj(\"Frm_Username\").disabled = true;\ngetObj(\"Frm_Password\").disabled = true;\nif(true != getObj(\"TestLang01\").disabled)\n{\nif (\"English\" == lang)\n{\ngetObj(\"_lang\").value = \"Chinese\";\n}\nelse if (\"Chinese\" == lang)\n{\ngetObj(\"_lang\").value = \"English\";\n}\ngetObj(\"action\").value = \"setlang\";\ngetObj(\"Frm_Username\").disabled = true;\ngetObj(\"Frm_Password\").disabled = true;\ngetObj(\"LoginId\").disabled = true;\ndocument.fLogin.submit();\n}\n}\n</script>\n</head>\n\n<body>\n<div id=\"container\">\n<div id=\"myLayer\" onmousedown=\"setinner('hidden')\" style=\"position:absolute; width:185px; height:91px; z-index:9; right: 50px; top: 140px; background: url(img/pop_up.gif) no-repeat; border: 1px none #000000; visibility: hidden;\">\n<div id=\"Layer1\" style=\"position:absolute; width:180px; height:45px; z-index:10; left: 2px; top: 28px;\">\n<table width=\"183\" border=\"0\">\n<tr>\n<td width=\"183\">&nbsp;&nbsp;<font id=\"errmsg\" class=\"notecontent\" ></font><span id=\"time\" style=\"color:red;display:none;\"></span></td>\n</tr>\n</table>\n</div>\n<div id=\"Layer3\" style=\"position:absolute; width:140px; height:10px; z-index:11; left: 34px; top: 9px; font-size: 8pt;\">\n<font  class=\"note\" id=\"errnote\">&nbsp;Error</font>\n</div>\n</div>\n<!--head���ֿ�ʼ-->\n<div id=\"head\">\n<div class=\"type\"><font id=\"\">&#90;&#88;&#72;&#78;&#32;&#72;&#49;&#48;&#56;&#78;&#32;&#86;&#50;&#46;&#53;</font></div>\n<div id=\"banner\" style=\"background-image:url(img/banner.gif); background-repeat:no-repeat\"></div>\n</div>\n<!--head���ֽ���-->\n<!--content���ֿ�ʼ-->\n<div id=\"loginArea\">\n<form name=\"fLogin\" id=\"fLogin\" method=\"post\"  onsubmit=\"return false;\" action=\"\">\n<input type=\"hidden\" name=\"_lang\" id=\"_lang\" value=\"\" disabled>\n<input type=\"hidden\" name=\"frashnum\" id=\"frashnum\" value=\"\">\n<input type=\"hidden\" name=\"action\" id=\"action\" value=\"login\">\n<input type=\"hidden\" name=\"Frm_Logintoken\" id=\"Frm_Logintoken\" value=\"\">\n<!--���ݿ�ʼ-->\n<div class=\"login_frame\">\n<ul class=\"login_title\">\n<li class=\"login_title_left\"></li>\n<li class=\"login_title_center\">Please login to continue...</li>\n\n<li class=\"login_title_right\"></li>\n</ul>\n<div class=\"content login_content\">\n<ul class=\"login_blank\"></ul>\n<ul class=\"login_ul_1\">\n<li class=\"login_li_1\"><span>Username</span></li>\n<li class=\"login_li_2\">\n<input type=\"text\" class=\"username\" name=\"Username\" id=\"Frm_Username\">\n</li>\n</ul>\n<ul class=\"login_blank\"></ul>\n<ul class=\"login_ul_1\">\n<li class=\"login_li_1\"><span>Password</span></li>\n<li class=\"login_li_2\">\n<input type=\"password\" class=\"password\" name=\"Password\"  id=\"Frm_Password\">\n</li>\n<li class=\"login_li_3\">\n<input class=\"login\" type=\"submit\"  id=\"LoginId\"  value=\"Login\"  onclick=\"dosubmit()\">\n</li>\n</ul>\n</div>\n</div>\n<!--���ݽ���-->\n</form>\n</div>\n<!--bottom���ֿ�ʼ-->\n\n<div style=\"font-family: Arial;font-size: 12px;text-align:center;\"> &copy; 2008-2015 ZTE Corporation. All rights reserved </div>\n\n<div class=\"bottom_line\"></div>\n<div id=\"bottomx\"></div>\n<!--bottom���ֽ���-->\n</div>\n</body>\n</html>\n<script>\n\nwindow.name=\"\";\n\nfunction SetDisabled()\n{\ngetObj(\"errmsg\").innerHTML = \"You have input the wrong username or password for three times. Please try again a minute later.\";\ngetObj(\"Frm_Username\").disabled = true;\ngetObj(\"Frm_Password\").disabled = true;\ngetObj(\"LoginId\").disabled = true;\n\ngetObj(\"myLayer\").style.visibility = \"visible\" ;\ngetObj(\"time\").style.display = \"\" ;\ninterval = setInterval(\"setTime()\",1000);\n}\nfunction setDisable()\n{\nif (SetTFlag == 1)\n{\ngetObj(\"Frm_Username\").disabled = false;\ngetObj(\"Frm_Password\").disabled = false;\ngetObj(\"LoginId\").disabled = false;\n\ngetObj(\"time\").style.display = \"none\";\ngetObj(\"myLayer\").style.visibility = \"hidden\";\n}\n}\nfunction dosubmit()\n{\nif (getObj(\"Frm_Username\").value == \"\")\n{\ngetObj(\"errmsg\").innerHTML = \"Username cannot be empty.\";\ngetObj(\"myLayer\").style.visibility = \"visible\" ;\nreturn;\n}\nelse\n{\ngetObj(\"LoginId\").disabled = true;\ngetObj(\"Frm_Logintoken\").value = \"0\";\ndocument.fLogin.submit();\n}\n}\n</script>\n",
+      "time": 314,
+      "size": 5349,
+      "cookies": []
+    }
+  },
+  {
+    "id": "1794591356676",
+    "timestamp": 1794591356676,
+    "request": {
+      "id": "1794591356383",
+      "name": "New Request",
+      "method": "GET",
+      "url": "http://liveleaf.local/action/report",
+      "params": [],
+      "headers": [
+        {
+          "key": "Accept",
+          "value": "application/json",
+          "enabled": true
+        },
+        {
+          "key": "Content-Type",
+          "value": "application/json",
+          "enabled": true
+        }
+      ],
+      "body": {
+        "type": "none"
+      },
+      "auth": {
+        "type": "none"
+      },
+      "inheritAuth": true
+    },
+    "response": {
+      "status": 200,
+      "statusText": "OK",
+      "headers": {
+        "accept-ranges": "bytes",
+        "cache-control": "no-cache,no-store",
+        "connection": "close",
+        "content-length": "5281",
+        "content-type": "text/html; charset=iso-8859-1",
+        "server": "Mini web server 1.0 ZTE corp 2005."
+      },
+      "body": "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\"\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\"><html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<META HTTP-EQUIV=\"pragma\" CONTENT=\"no-cache\">\n<META HTTP-EQUIV=\"Cache-Control\" CONTENT=\"no-cache, must-revalidate\">\n<meta http-equiv=\"Content-Type\" content=\"text/html; charset=iso-8859-1\" />\n<title>&#90;&#88;&#72;&#78;&#32;&#72;&#49;&#48;&#56;&#78;&#32;&#86;&#50;&#46;&#53;</title>\n<LINK REL=\"stylesheet\" HREF=\"css/login.css\" TYPE=\"text/css\" />\n<LINK REL=\"stylesheet\" HREF=\"css/styleen.css\" TYPE=\"text/css\" />\n<script>\n\nfunction getObj(id)\n{\nreturn(document.getElementById(id));\n}\nvar SetTFlag = 0;\nvar maxtime;\nvar interval;\nfunction setTime()\n{\nif(window.name>=60 || window.name<0 || window.name==\"\")\n{\nmaxtime = Math.min(60, 0 + 60 - 451723);\n}\nelse\n{\nmaxtime = window.name;\n}\nif(maxtime>=0)\n{\nseconds = maxtime;\ngetObj(\"time\").innerHTML=seconds+\" secs\";\nif (maxtime == 0)\n{\nsetDisable();\nSetTFlag =0;\nwindow.name=\"\";\nif(interval)\n{\nclearInterval(interval);\ninterval = 0;\n}\n}\nelse\n{\n--maxtime;\nSetTFlag = 1;\nwindow.name = maxtime;\n}\n}\n}\nfunction setinner(type)\n{\nif (SetTFlag ==0)\n{\ngetObj(\"myLayer\").style.visibility = type ;\n}\n}\nfunction Transfer_meaning(id,value)\n{\ngetObj(id).value=value;\n}\nfunction ChangeLang()\n{\nvar lang = \"English\";\ngetObj(\"_lang\").disabled = false;\ngetObj(\"Frm_Username\").disabled = true;\ngetObj(\"Frm_Password\").disabled = true;\nif(true != getObj(\"TestLang01\").disabled)\n{\nif (\"English\" == lang)\n{\ngetObj(\"_lang\").value = \"Chinese\";\n}\nelse if (\"Chinese\" == lang)\n{\ngetObj(\"_lang\").value = \"English\";\n}\ngetObj(\"action\").value = \"setlang\";\ngetObj(\"Frm_Username\").disabled = true;\ngetObj(\"Frm_Password\").disabled = true;\ngetObj(\"LoginId\").disabled = true;\ndocument.fLogin.submit();\n}\n}\n</script>\n</head>\n\n<body>\n<div id=\"container\">\n<div id=\"myLayer\" onmousedown=\"setinner('hidden')\" style=\"position:absolute; width:185px; height:91px; z-index:9; right: 50px; top: 140px; background: url(img/pop_up.gif) no-repeat; border: 1px none #000000; visibility: hidden;\">\n<div id=\"Layer1\" style=\"position:absolute; width:180px; height:45px; z-index:10; left: 2px; top: 28px;\">\n<table width=\"183\" border=\"0\">\n<tr>\n<td width=\"183\">&nbsp;&nbsp;<font id=\"errmsg\" class=\"notecontent\" ></font><span id=\"time\" style=\"color:red;display:none;\"></span></td>\n</tr>\n</table>\n</div>\n<div id=\"Layer3\" style=\"position:absolute; width:140px; height:10px; z-index:11; left: 34px; top: 9px; font-size: 8pt;\">\n<font  class=\"note\" id=\"errnote\">&nbsp;Error</font>\n</div>\n</div>\n<!--head���ֿ�ʼ-->\n<div id=\"head\">\n<div class=\"type\"><font id=\"\">&#90;&#88;&#72;&#78;&#32;&#72;&#49;&#48;&#56;&#78;&#32;&#86;&#50;&#46;&#53;</font></div>\n<div id=\"banner\" style=\"background-image:url(img/banner.gif); background-repeat:no-repeat\"></div>\n</div>\n<!--head���ֽ���-->\n<!--content���ֿ�ʼ-->\n<div id=\"loginArea\">\n<form name=\"fLogin\" id=\"fLogin\" method=\"post\"  onsubmit=\"return false;\" action=\"\">\n<input type=\"hidden\" name=\"_lang\" id=\"_lang\" value=\"\" disabled>\n<input type=\"hidden\" name=\"frashnum\" id=\"frashnum\" value=\"\">\n<input type=\"hidden\" name=\"action\" id=\"action\" value=\"login\">\n<input type=\"hidden\" name=\"Frm_Logintoken\" id=\"Frm_Logintoken\" value=\"\">\n<!--���ݿ�ʼ-->\n<div class=\"login_frame\">\n<ul class=\"login_title\">\n<li class=\"login_title_left\"></li>\n<li class=\"login_title_center\">Please login to continue...</li>\n\n<li class=\"login_title_right\"></li>\n</ul>\n<div class=\"content login_content\">\n<ul class=\"login_blank\"></ul>\n<ul class=\"login_ul_1\">\n<li class=\"login_li_1\"><span>Username</span></li>\n<li class=\"login_li_2\">\n<input type=\"text\" class=\"username\" name=\"Username\" id=\"Frm_Username\">\n</li>\n</ul>\n<ul class=\"login_blank\"></ul>\n<ul class=\"login_ul_1\">\n<li class=\"login_li_1\"><span>Password</span></li>\n<li class=\"login_li_2\">\n<input type=\"password\" class=\"password\" name=\"Password\"  id=\"Frm_Password\">\n</li>\n<li class=\"login_li_3\">\n<input class=\"login\" type=\"submit\"  id=\"LoginId\"  value=\"Login\"  onclick=\"dosubmit()\">\n</li>\n</ul>\n</div>\n</div>\n<!--���ݽ���-->\n</form>\n</div>\n<!--bottom���ֿ�ʼ-->\n\n<div style=\"font-family: Arial;font-size: 12px;text-align:center;\"> &copy; 2008-2015 ZTE Corporation. All rights reserved </div>\n\n<div class=\"bottom_line\"></div>\n<div id=\"bottomx\"></div>\n<!--bottom���ֽ���-->\n</div>\n</body>\n</html>\n<script>\n\nwindow.name=\"\";\n\nfunction SetDisabled()\n{\ngetObj(\"errmsg\").innerHTML = \"You have input the wrong username or password for three times. Please try again a minute later.\";\ngetObj(\"Frm_Username\").disabled = true;\ngetObj(\"Frm_Password\").disabled = true;\ngetObj(\"LoginId\").disabled = true;\n\ngetObj(\"myLayer\").style.visibility = \"visible\" ;\ngetObj(\"time\").style.display = \"\" ;\ninterval = setInterval(\"setTime()\",1000);\n}\nfunction setDisable()\n{\nif (SetTFlag == 1)\n{\ngetObj(\"Frm_Username\").disabled = false;\ngetObj(\"Frm_Password\").disabled = false;\ngetObj(\"LoginId\").disabled = false;\n\ngetObj(\"time\").style.display = \"none\";\ngetObj(\"myLayer\").style.visibility = \"hidden\";\n}\n}\nfunction dosubmit()\n{\nif (getObj(\"Frm_Username\").value == \"\")\n{\ngetObj(\"errmsg\").innerHTML = \"Username cannot be empty.\";\ngetObj(\"myLayer\").style.visibility = \"visible\" ;\nreturn;\n}\nelse\n{\ngetObj(\"LoginId\").disabled = true;\ngetObj(\"Frm_Logintoken\").value = \"0\";\ndocument.fLogin.submit();\n}\n}\n</script>\n",
+      "time": 288,
+      "size": 5349,
+      "cookies": []
+    }
+  },
+  {
+    "id": "1794591388509",
+    "timestamp": 1794591388509,
+    "request": {
+      "id": "1794591388145",
+      "name": "New Request",
+      "method": "GET",
+      "url": "http://liveleaf.local/action/alerts",
+      "params": [],
+      "headers": [
+        {
+          "key": "Accept",
+          "value": "application/json",
+          "enabled": true
+        },
+        {
+          "key": "Content-Type",
+          "value": "application/json",
+          "enabled": true
+        }
+      ],
+      "body": {
+        "type": "none"
+      },
+      "auth": {
+        "type": "none"
+      },
+      "inheritAuth": true
+    },
+    "response": {
+      "status": 200,
+      "statusText": "OK",
+      "headers": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-length": "41",
+        "content-type": "application/json"
+      },
+      "body": "{\"temp\":true,\"humidity\":true,\"soil\":true}",
+      "time": 363,
+      "size": 41,
+      "cookies": []
+    }
+  },
+  {
+    "id": "1794591911009",
+    "timestamp": 1794591911009,
+    "request": {
+      "id": "1794591910798",
+      "name": "New Request",
+      "method": "GET",
+      "url": "http://liveleaf.local/action/alerts",
+      "params": [],
+      "headers": [
+        {
+          "key": "Accept",
+          "value": "application/json",
+          "enabled": true
+        },
+        {
+          "key": "Content-Type",
+          "value": "application/json",
+          "enabled": true
+        }
+      ],
+      "body": {
+        "type": "none"
+      },
+      "auth": {
+        "type": "none"
+      },
+      "inheritAuth": true
+    },
+    "response": {
+      "status": 200,
+      "statusText": "OK",
+      "headers": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-length": "109",
+        "content-type": "application/json"
+      },
+      "body": "{\"l_temp\":true,\"h_temp\":false,\"l_humidity\":true,\"h_humidity\":false,\"l_soil\":true,\"h_soil\":false,\"tank\":false}",
+      "time": 209,
+      "size": 109,
+      "cookies": []
+    }
+  }
+]

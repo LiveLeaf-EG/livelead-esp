@@ -15,6 +15,7 @@ idf_component_register(SRCS "main.c"
                                 
                                 "devices/led.c" "devices/lcd.c"
                                 "devices/buzzer.c" "devices/water_pump.c"
+                                "devices/buttons.c"
                     INCLUDE_DIRS "."
                     REQUIRES 
                         cjson 
@@ -31,6 +32,7 @@ idf_component_register(SRCS "main.c"
                         # hd44780
                         esp_driver_ledc
                         espressif__esp_websocket_client
+                        esp_driver_i2c
                         )
 
 # fatfs_create_spiflash_image(storage "storage" FLASH_IN_PROJECT PRESERVE_TIME)
