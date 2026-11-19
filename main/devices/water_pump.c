@@ -17,18 +17,15 @@ void relay_init(void)
     gpio_reset_pin(RELAY_GPIO_PIN);
     gpio_set_level(RELAY_GPIO_PIN, RELAY_OFF);              // preload OFF before enabling output
     gpio_set_direction(RELAY_GPIO_PIN, GPIO_MODE_OUTPUT);   // push-pull, like pinMode(OUTPUT)
+    printf("init relay");
 }
 
-void write_watering_log(int* ptr_delay)
+void write_watering_log(int ptr_delay)
 {
     const char *filepath = "/data/log_watering.csv";
 
     float delay;
-    if(ptr_delay == NULL){
-        delay = 3.0f;
-    }else{
-        delay = (float)*ptr_delay / 1000.0f;
-    }
+    delay = (float)ptr_delay / 1000.0f;
 
     float amount = 0.6f * ((float)delay);
 
@@ -82,7 +79,7 @@ void start_watering(void *pvParameters)
     if(pvParameters == NULL){
         vTaskDelay(pdMS_TO_TICKS(3000));
     }else{
-        vTaskDelay(pdMS_TO_TICKS(*(int* )pvParameters));
+        vTaskDelay(pdMS_TO_TICKS((int)pvParameters));
     }
     
     gpio_set_level(RELAY_GPIO_PIN, RELAY_OFF);
@@ -90,7 +87,7 @@ void start_watering(void *pvParameters)
     
     led_red_toggle();
 
-    write_watering_log((int* )pvParameters);
+    write_watering_log((int)pvParameters);
 
     if (pvParameters) vTaskDelete(NULL);
 }
