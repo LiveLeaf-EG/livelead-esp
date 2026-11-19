@@ -9,17 +9,14 @@
 #include "app/main_app.h"
 #include "nvs.h"
 
-#include "devices/lcd.h"
-#include "devices/buzzer.h"
-
 #include "./app/main_app.h"
 #include "./wifi/sta.h"
 #include "./webserver/app.h"
 #include "./wifi/ntp.h"
+#include "./sensors/soil_sensor.h"
 
 void app_main(void)
 {
-    // mount FATFS
     ESP_ERROR_CHECK(
         storage_setup()
     );
@@ -48,11 +45,9 @@ void app_main(void)
         wifi_sta_connect(&handle);
         start_app();
     }
-    start_mdns();
     
     webserver_register();
 
-    print_time();
 
     close_nvs(handle);
 }
