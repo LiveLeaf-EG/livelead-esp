@@ -21,6 +21,7 @@ static const char* TAG = "Web_Controller";
 
 esp_err_t starting_page_handle(httpd_req_t *req)
 {
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     FILE *file = NULL;
 
     wifi_mode_t mode;
@@ -40,6 +41,7 @@ esp_err_t starting_page_handle(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "text/html");
 
     send_req_data(file, req);
@@ -51,6 +53,7 @@ esp_err_t starting_page_handle(httpd_req_t *req)
 
 
 esp_err_t setup_wifi_handle(httpd_req_t *req){
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     char* buf =  malloc(req->content_len + 1); // + 1 for null terminator
     if(!buf){
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to allocate memory to receive the request");
@@ -107,12 +110,14 @@ esp_err_t setup_wifi_handle(httpd_req_t *req){
 
     // Send response
     const char *resp = "OK";
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "text/plain");
     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
 
 esp_err_t setup_cloud_credentials(httpd_req_t *req){
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     char* buf =  malloc(req->content_len + 1); // + 1 for null terminator
     if(!buf){
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to allocate memory to receive the request");
@@ -170,6 +175,7 @@ esp_err_t setup_cloud_credentials(httpd_req_t *req){
 
     // Send response
     const char *resp = "OK";
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "text/plain");
     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
@@ -187,8 +193,8 @@ esp_err_t read_endpoint_handle(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "temp", metrics.temp);
     cJSON_AddNumberToObject(root, "humi", metrics.humidity);
     cJSON_AddNumberToObject(root, "lamp", metrics.ldr);
-    cJSON_AddNumberToObject(root, "soil", metrics.soil_percent);
-    cJSON_AddNumberToObject(root, "tank", metrics.tank_percent);
+    cJSON_AddNumberToObject(root, "soil", metrics.soil);
+    cJSON_AddNumberToObject(root, "tank", metrics.tank);
 
     char *json_str = cJSON_PrintUnformatted(root);
     if (json_str == NULL) {
@@ -197,9 +203,9 @@ esp_err_t read_endpoint_handle(httpd_req_t *req)
     }
 
     // all headers must be set BEFORE httpd_resp_send()
-    httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_type(req, "application/json");
 
     esp_err_t err = httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
 
@@ -223,34 +229,35 @@ esp_err_t set_soil_calibration_handle(httpd_req_t *req)
 
     // Send response
     const char *resp = "OK";
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "text/plain");
     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
 
-esp_err_t set_tank_calibration_handle(httpd_req_t *req)
-{
-    int tank_raw;
-    if (waterlevel_read(&tank_raw) != ESP_OK){
-        httpd_resp_send_err(req, 500, "calibrate again");
-        return ESP_FAIL;
-    }
+// esp_err_t set_tank_calibration_handle(httpd_req_t *req)
+// {
+//     int tank_raw;
+//     if (waterlevel_read(&tank_raw) != ESP_OK){
+//         httpd_resp_send_err(req, 500, "calibrate again");
+//         return ESP_FAIL;
+//     }
 
-    nvs_handle handle = open_nvs_handle();
-    store_nvs_int(handle, "tank", (int32_t)tank_raw);
-    commit_nvs(handle);
-    close_nvs(handle);    
+//     nvs_handle handle = open_nvs_handle();
+//     store_nvs_int(handle, "tank", (int32_t)tank_raw);
+//     commit_nvs(handle);
+//     close_nvs(handle);    
 
-    // Send response
-    const char *resp = "OK";
-    httpd_resp_set_type(req, "text/plain");
-    httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
-    return ESP_OK;
-}
+//     // Send response
+//     const char *resp = "OK";
+//     httpd_resp_set_type(req, "text/plain");
+//     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
+//     return ESP_OK;
+// }
 
 esp_err_t start_watering_handle(httpd_req_t *req)
 {
-
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     char* buf =  malloc(req->content_len + 1); // + 1 for null terminator
     if(!buf){
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to allocate memory to receive the request");
@@ -274,7 +281,7 @@ esp_err_t start_watering_handle(httpd_req_t *req)
     }
 
     cJSON *duration_input = cJSON_GetObjectItem(root, "duration");
-    int duration;
+    int duration = 3000;
     if (cJSON_IsNumber(duration_input)) {
         duration = (int)duration_input->valuedouble * 1000;
     }else{
@@ -286,9 +293,13 @@ esp_err_t start_watering_handle(httpd_req_t *req)
     cleanup:
         free(buf);
         cJSON_Delete(root);
-        cJSON_free(root);
 
-    start_watering(&duration);
+    xTaskCreate( start_watering,
+                                        "Start Watering",
+                                        2048,
+                                        (void *)(int)duration,
+                                        3,
+                                        NULL );
 
     // Send response
     const char *resp = "OK";
@@ -300,12 +311,13 @@ esp_err_t start_watering_handle(httpd_req_t *req)
 esp_err_t send_metrics_logs_handle(httpd_req_t *req)
 {
     FILE *file = fopen("/data/log_metrics.csv", "r");
-
+    
     if (file == NULL) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to open HTML file");
         return ESP_FAIL;
     }
-
+    
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "text/csv");
     send_req_data(file, req);
     httpd_resp_send_chunk(req, NULL, 0);
@@ -322,6 +334,7 @@ esp_err_t send_watering_logs_handle(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "text/csv");
     send_req_data(file, req);
     httpd_resp_send_chunk(req, NULL, 0);
@@ -330,6 +343,7 @@ esp_err_t send_watering_logs_handle(httpd_req_t *req)
 }
 
 esp_err_t plant_set_info_handle(httpd_req_t *req){
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     char *buf = NULL;
     cJSON *root = NULL;
     nvs_handle_t nvs_handle = 0;
@@ -412,7 +426,43 @@ esp_err_t plant_set_info_handle(httpd_req_t *req){
 
     // Send response
     const char *resp = "OK";
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "text/plain");
     httpd_resp_send(req, resp, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
+}
+
+esp_err_t report_alerts_handle(httpd_req_t *req)
+{
+    uint8_t alerts = alert_action();
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return httpd_resp_send_500(req);
+    }
+
+    cJSON_AddBoolToObject(root, "l_temp", alerts & 0x01); // Bit 0: Temperature Low alert (0000 0001)
+    cJSON_AddBoolToObject(root, "h_temp", alerts & 0x02); // Bit 1: Temperature High alert (0000 0010)
+    cJSON_AddBoolToObject(root, "l_humidity", alerts & 0x04); // Bit 2: Humidity Low alert (0000 0100)
+    cJSON_AddBoolToObject(root, "h_humidity", alerts & 0x08); // Bit 3: Humidity High alert (0000 1000)
+    cJSON_AddBoolToObject(root, "l_soil", alerts & 0x10); // Bit 4: Soil Moisture Low alert (0001 0000)
+    cJSON_AddBoolToObject(root, "h_soil", alerts & 0x20); // Bit 5: Soil Moisture High alert (0010 0000)
+    cJSON_AddBoolToObject(root, "tank", alerts & 0x40); // Bit 6: Water Tank Low alert (0100 0000)
+
+    char *json_str = cJSON_PrintUnformatted(root);
+    if (json_str == NULL) {
+        cJSON_Delete(root);
+        return httpd_resp_send_500(req);
+    }
+
+    // all headers must be set BEFORE httpd_resp_send()
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    esp_err_t err = httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+
+    cJSON_free(json_str);
+    cJSON_Delete(root);
+    return err;
 }
