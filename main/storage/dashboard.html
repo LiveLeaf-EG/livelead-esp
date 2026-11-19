@@ -103,8 +103,8 @@
 
         <div>
             <p class="title">Tank</p>
-            <p class="data" id="tank">0 %</p>
-            <small id="tank_raw">4095</small>
+            <p class="data" id="tank">Empty</p>
+            <small id="tank_raw">0</small>
         </div>
 
         <div>
@@ -136,17 +136,19 @@
 
     <form action="javascript:void(0)">
         <h2>Soil Moisture Calibration</h2>
-        <input type="submit" value="Calibrate Wet Soil" onclick="calibrate('soil')">
+        <input type="submit" value="Calibrate Dry Soil" onclick="calibrate('soil')">
         <p>Add the sensor in the water then click Calibrate</p>
         <p id="auth_respond"></p>
     </form>
-    
-    <form action="javascript:void(0)">
-        <h2>Tank Water Level Calibration</h2>
-        <input type="submit" value="Calibrate Full Tank" onclick="calibrate('tank')">
-        <p>Fill 100% of the tank then click Calibrate</p>
-        <p id="auth_respond"></p>
-    </form>
+
+    <div id="alerts">
+        <h2>Alerts</h2>
+        <p id="temp_alert">Temperature Alert: No</p>
+        <p id="humidity_alert">Humidity Alert: No</p>
+        <p id="soil_alert">Soil Moisture Alert: No</p>
+        <p id="tank_alert">Water Tank Alert: No</p>
+    </div>
+
     </main>
     <script>
         async function getData() {
@@ -168,7 +170,7 @@
             const tank_raw = document.getElementById("tank_raw");
             const lamp_raw = document.getElementById("lamp_raw");
             
-            soil.innerText = `${serverResponse.soil} %`
+            soil.innerText = `${(100 - (serverResponse.soil / 4095) * 100)} %`
             soil_raw.innerText = serverResponse.soil
 
             temp.innerText = `${serverResponse.temp} °C`
@@ -177,32 +179,18 @@
             humi.innerText = `${serverResponse.humi} %`
             humi_raw.innerText = serverResponse.humi
 
-            tank.innerText = `${serverResponse.tank} %`
+            tank.innerText = `${serverResponse.tank ? "Full" : "Empty"} %`
             tank_raw.innerText = serverResponse.tank
 
-
-
-            const rawAdc = Number(serverResponse.lamp) || 0;
+            const rawAdc = Number(serverResponse.lamp);
 
             // Convert 12-bit ADC (0 - 4095) to Voltage (0 - 3.3V)
             const vOut = (rawAdc * 3.3) / 4095;
+            const rLdr = (10000 * (3.3 - vOut)) / vOut;
 
-            // Threshold check (raw ADC <= 50 or vOut close to 0)
-            if (rawAdc <= 50 || vOut <= 0.05) {
-                lamp.innerText = "0 µmol/m²/s";
-            } else if (vOut >= 3.29) {
-                // Avoid division by zero if vOut reaches full scale (3.3V)
-                lamp.innerText = "0 µmol/m²/s";
-            } else {
-                // Standard voltage divider formula: R_ldr = (R_fixed * (V_in - V_out)) / V_out
-                const rLdr = (10000 * (3.3 - vOut)) / vOut;
-
-                // Ensure rLdr is valid before exponential calculation
-                const lux = Math.pow((500 * 1000) / Math.max(rLdr, 1), 1.4);
-                const ppfd = Math.round(lux / 60);
-
-                lamp.innerText = `${ppfd} µmol/m²/s`;
-            }
+            // Ensure rLdr is valid before exponential calculation
+            const lux = Math.pow((500 * 1000) / Math.max(rLdr, 1), 1.4);
+            lamp.innerText = `${lux} Lux`;
             lamp_raw.innerText = serverResponse.lamp
 
             
@@ -269,9 +257,31 @@
             // if your server responds with text
             const serverResponse = await response.text();
 
-            const msg = document.getElementById(resultTagId);
+            const msg = document.getElementById("auth_respond");
             msg.innerText = `Server Response: ${serverResponse}`;
         }
+
+        function updateAlerts() {
+            fetch("/action/alerts")
+                .then(response => response.json())
+                .then(alerts => {
+                    document.getElementById("temp_alert").innerText = 
+                        `Temperature Alert: ${alerts.h_temp ? "High" : (alerts.l_temp ? "Low" : "No")}`;
+                    
+                    document.getElementById("humidity_alert").innerText = 
+                        `Humidity Alert: ${alerts.h_humidity ? "High" : (alerts.l_humidity ? "Low" : "No")}`;
+                    
+                    document.getElementById("soil_alert").innerText = 
+                        `Soil Moisture Alert: ${alerts.h_soil ? "High" : (alerts.l_soil ? "Low" : "No")}`;
+                    
+                    document.getElementById("tank_alert").innerText = 
+                        `Water Tank Alert: ${alerts.tank ? "Yes" : "No"}`;
+                    console.log('Alerts updated:', alerts);
+                })
+                .catch(error => console.error('Error fetching alerts:', error));
+        }
+
+        updateAlerts(); // Initial call to set alerts on page load
     </script>
 </body>
 </html>
